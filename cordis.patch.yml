@@ -8,6 +8,7 @@
       name: dsh-token-optimizer
       config:
         compaction: true
+        governance: true
         thresholdRatio: 0.625
         retainRatio: 0.16
         auto: true

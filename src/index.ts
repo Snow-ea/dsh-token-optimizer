@@ -24,6 +24,13 @@ import {
   type CompressionMode,
 } from './compression.js'
 import { TokenOptimizerCompactionEngine } from './engine.js'
+import { createArchiveService } from './governance.js'
+import type {
+  GovernanceReviewInput,
+  GovernanceReviewResult,
+  TokenGovernanceService,
+  TokenOptimizerArchiveService,
+} from './governance.js'
 import { tokenOptimizerProjectionDefinition } from './projection-host.js'
 
 export const name = 'dsh-token-optimizer'
@@ -45,6 +52,14 @@ export interface TokenOptimizerConfig extends BasicCompactionConfig {
   /** Persistent root for the plugin-owned, session-authorized spill archive. */
   archiveRoot?: string
   /**
+   * The explicit `tokenGovernance` delegation seam. `false` never consults
+   * `ctx.get('tokenGovernance')`, so the deterministic result policy is always
+   * the final representation and the behavior is byte-for-byte 0.2.5; the
+   * passive `tokenOptimizerArchive` service stays available. Omitted means
+   * enabled.
+   */
+  governance?: boolean
+  /**
    * The one-switch control for this plugin's early compaction. `false` never
    * mounts the root `ctx.compaction` engine, so no 62.5% pressure or overflow
    * listener exists, while the tool-result policy, retrieval tool, session
@@ -62,6 +77,7 @@ export interface ResolvedTokenOptimizerConfig {
   readonly mediumTailChars: number
   readonly previewChars: number
   readonly archiveRoot?: string
+  readonly governance: boolean
 }
 
 const DEFAULT_THRESHOLD_RATIO = 0.625
@@ -140,6 +156,7 @@ export const Config: z<TokenOptimizerConfig> = z.object({
   previewChars: z.number().step(1).min(0).default(DEFAULT_PREVIEW_CHARS),
   archiveRoot: z.string(),
   compaction: z.boolean(),
+  governance: z.boolean().default(true),
 })
 
 // Referenced so the guards survive tree-shaking review as intentional code.
@@ -160,6 +177,7 @@ export function resolveConfig(config: TokenOptimizerConfig = {}): ResolvedTokenO
     mediumTailChars: config.mediumTailChars ?? DEFAULT_MEDIUM_TAIL_CHARS,
     previewChars: config.previewChars ?? DEFAULT_PREVIEW_CHARS,
     archiveRoot: config.archiveRoot,
+    governance: config.governance ?? true,
   }
 
   assertSafeInteger('smallResultChars', resolved.smallResultChars, 1)
@@ -202,6 +220,13 @@ function compactionConfigOf(config: TokenOptimizerConfig): BasicCompactionConfig
 
 export { SpillArchive, spillIdFor } from './archive.js'
 export { TokenOptimizerCompactionEngine } from './engine.js'
+export type {
+  ArchiveOwner,
+  GovernanceReviewInput,
+  GovernanceReviewResult,
+  TokenGovernanceService,
+  TokenOptimizerArchiveService,
+} from './governance.js'
 
 function flattenText(content: readonly ContentBlock[]): string | undefined {
   let text = ''
@@ -215,6 +240,8 @@ function flattenText(content: readonly ContentBlock[]): string | undefined {
 interface CompressionCandidate {
   readonly spillId: string
   readonly text: string
+  readonly mode: CompressionMode
+  readonly originalChars: number
 }
 
 function compressionCandidate(
@@ -235,7 +262,9 @@ function compressionCandidate(
       )
   const spillId = spillIdFor(original)
   const replacement = buildCompressionReplacement(mode, original, body, spillId)
-  return replacement === undefined ? undefined : { spillId, text: replacement.text }
+  return replacement === undefined
+    ? undefined
+    : { spillId, text: replacement.text, mode, originalChars }
 }
 
 function asRetrievedContent(content: string, offset: number, totalChars: number): ContentBlock[] {
@@ -326,6 +355,39 @@ async function mirrorToSpillStore(
   }
 }
 
+/**
+ * Resolve the governor at call time rather than at apply time: the profile
+ * harness loads bundle rows in order (TO before the governor), so a governor
+ * that becomes available after this plugin is already running must still be
+ * picked up without a reload. `enabled` is the `governance` config switch.
+ */
+function governanceServiceOf(ctx: Context, enabled: boolean): TokenGovernanceService | undefined {
+  if (!enabled) return undefined
+  const candidate = ctx.get('tokenGovernance') as Partial<TokenGovernanceService> | undefined
+  return candidate !== undefined && typeof candidate.review === 'function'
+    ? (candidate as TokenGovernanceService)
+    : undefined
+}
+
+/**
+ * One governor review with a hard fallback: any throw or rejection (including
+ * a timeout rejection from the governor) keeps TO's deterministic policy.
+ */
+async function reviewGoverned(
+  ctx: Context,
+  governor: TokenGovernanceService,
+  input: GovernanceReviewInput,
+): Promise<GovernanceReviewResult | undefined> {
+  try {
+    return await governor.review(input)
+  } catch (error) {
+    ctx.logger.warn(
+      `dsh-token-optimizer: tokenGovernance review failed; keeping the deterministic result: ${String(error)}`,
+    )
+    return undefined
+  }
+}
+
 export async function apply(ctx: Context, config: TokenOptimizerConfig = {}): Promise<void> {
   const resolved = resolveConfig(config)
   const archive = new SpillArchive(resolved.archiveRoot)
@@ -334,6 +396,12 @@ export async function apply(ctx: Context, config: TokenOptimizerConfig = {}): Pr
     const engine = ctx.plugin(TokenOptimizerCompactionEngine, compactionConfigOf(config))
     await engine
   }
+
+  // PROTOCOL §1.1: the archive is a passive, content-addressed capability for
+  // the governance layer (and any layer that can compute sha256(content)). The
+  // `governance` switch below only gates the active review calls.
+  const archiveService: TokenOptimizerArchiveService = createArchiveService(archive)
+  ctx.provide('tokenOptimizerArchive', archiveService)
 
   ctx.sessionProjections.register(tokenOptimizerProjectionDefinition)
   ctx.tools.register(buildRetrieveTool(archive))
@@ -386,6 +454,29 @@ export async function apply(ctx: Context, config: TokenOptimizerConfig = {}): Pr
       suggestedName: `${dispatch.name}-dispatch.txt`,
       content: original,
     })
+
+    const governor = governanceServiceOf(ctx, resolved.governance)
+    if (governor !== undefined) {
+      const governed = await reviewGoverned(ctx, governor, {
+        sessionId: String(sessionId),
+        callId: String(dispatch.subCallId),
+        toolName: dispatch.name,
+        // PtcDispatchLog only exposes the outer run_code execution; the settled
+        // sub-call's own arguments are not in the event payload, so this is the
+        // read-only snapshot the protocol's `exec.arguments` refers to here.
+        arguments: dispatch.exec?.arguments,
+        original,
+        originalChars: candidate.originalChars,
+        spillId: candidate.spillId,
+        deterministicText: candidate.text,
+        deterministicMode: candidate.mode,
+        resultValue: undefined,
+        ...(parentSessionId === undefined ? {} : { parentSessionId: String(parentSessionId) }),
+      })
+      if (governed?.skipCompression === true) return content
+      if (Array.isArray(governed?.content) && governed.content.length > 0) return governed.content
+    }
+
     return [{ type: 'text', text: candidate.text }]
   })
 
@@ -429,6 +520,36 @@ export async function apply(ctx: Context, config: TokenOptimizerConfig = {}): Pr
       content: original,
     })
     exec.signal.throwIfAborted()
+
+    const governor = governanceServiceOf(ctx, resolved.governance)
+    if (governor !== undefined) {
+      const governed = await reviewGoverned(ctx, governor, {
+        sessionId: String(sessionId),
+        callId: String(exec.callId),
+        toolName: exec.name,
+        arguments: exec.arguments,
+        original,
+        originalChars: candidate.originalChars,
+        spillId: candidate.spillId,
+        deterministicText: candidate.text,
+        deterministicMode: candidate.mode,
+        resultValue: result.value,
+        ...(parentSessionId === undefined ? {} : { parentSessionId: String(parentSessionId) }),
+      })
+      // PROTOCOL §1 rules 4-6: explicit skip means "keep the pre-compression
+      // decision"; non-empty content replaces the deterministic candidate; an
+      // absent/empty result defers to TO's own policy.
+      if (governed?.skipCompression === true) return decision
+      if (Array.isArray(governed?.content) && governed.content.length > 0) {
+        return decision.additionalContexts === undefined
+          ? { kind: 'accept', content: governed.content }
+          : {
+              kind: 'accept',
+              content: governed.content,
+              additionalContexts: decision.additionalContexts,
+            }
+      }
+    }
 
     return decision.additionalContexts === undefined
       ? { kind: 'accept', content: [{ type: 'text', text: candidate.text }] }

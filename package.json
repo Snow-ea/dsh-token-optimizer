@@ -1,6 +1,6 @@
 {
   "name": "dsh-token-optimizer",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Deterministic, recoverable tool-result compression and cache-aware compaction for DeepSeek Harness",
   "icon": "./icon.svg",
   "keywords": [
@@ -43,6 +43,10 @@
     "./engine": {
       "types": "./lib/engine.d.ts",
       "default": "./lib/engine.js"
+    },
+    "./governance": {
+      "types": "./lib/governance.d.ts",
+      "default": "./lib/governance.js"
     },
     "./projection": {
       "types": "./lib/projection.d.ts",
