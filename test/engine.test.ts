@@ -54,6 +54,7 @@ test('root engine registers an automatic pressure listener', async () => {
       turn: 0,
       step: 0,
       signal: new AbortController().signal,
+      modelSelection: {} as never,
     },
     async () => ({ kind: 'enter', messages: [] }),
   )

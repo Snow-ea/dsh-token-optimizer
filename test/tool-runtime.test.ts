@@ -8,6 +8,8 @@ import { join } from 'node:path'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { executeOne } from './tool-call.js'
 import { SpillArchive } from '../src/archive.js'
 import { apply } from '../src/index.js'
 
@@ -35,6 +37,7 @@ async function createRuntime(): Promise<{
       await ctx.plugin(SystemPrompt, {})
       await ctx.plugin(ProjectionRegistry)
       await ctx.plugin(ToolRuntime, {})
+      await ctx.plugin(NativeExecutor)
     },
   })
   await base
@@ -85,8 +88,8 @@ test('ToolRuntime compresses a normal accepted result and retrieve restores it',
     runtime.policy.tools.register(tool)
     const controller = new AbortController()
     const agent = { session: { id: 'session-test', header: {} } }
-    const result = await runtime.policy.tools.execute({
-      callId: 'call-test' as never,
+    const result = await executeOne(runtime.policy.tools, {
+      callId: 'call-test',
       name: 'optimizer_fixture',
       arguments: {},
       agent: agent as never,
@@ -102,8 +105,8 @@ test('ToolRuntime compresses a normal accepted result and retrieve restores it',
     const spillId = /SPILL_ID: (sha256:[a-f0-9]{64})/.exec(text.text)?.[1]
     assert.ok(spillId)
 
-    const retrieve = await runtime.policy.tools.execute({
-      callId: 'call-retrieve' as never,
+    const retrieve = await executeOne(runtime.policy.tools, {
+      callId: 'call-retrieve',
       name: 'retrieve_spill',
       arguments: { spillId, offset: 0, limit: 200 },
       agent: agent as never,
@@ -181,11 +184,10 @@ test('post-execute skips a downstream value replacement', async () => {
       await next()
       return { kind: 'accept', value: 'downstream replacement' }
     })
-    const result = await runtime.policy.tools.execute({
-      callId: 'call-value' as never,
+    const result = await executeOne(runtime.policy.tools, {
+      callId: 'call-value',
       name: 'value_replacement_fixture',
       arguments: {},
-      signal: new AbortController().signal,
     })
     assert.equal(result.isError, false)
     assert.equal(result.content[0]?.type, 'text')
@@ -213,12 +215,11 @@ test('post-execute preserves a failed tool result without spilling it', async ()
       },
     })
     runtime.policy.tools.register(tool)
-    const result = await runtime.policy.tools.execute({
-      callId: 'call-failure' as never,
+    const result = await executeOne(runtime.policy.tools, {
+      callId: 'call-failure',
       name: 'failure_fixture',
       arguments: {},
       agent: { session: { id: 'session-failure', header: {} } } as never,
-      signal: new AbortController().signal,
     })
     assert.equal(result.isError, true)
     assert.equal(result.content[0]?.type, 'text')

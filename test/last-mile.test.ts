@@ -7,6 +7,8 @@ import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { executeOne } from './tool-call.js'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { spillIdFor } from '../src/archive.js'
 import {
@@ -62,6 +64,7 @@ async function createHarness(governor?: TokenGovernanceService): Promise<Harness
       await ctx.plugin(SystemPrompt, {})
       await ctx.plugin(ProjectionRegistry)
       await ctx.plugin(ToolRuntime, {})
+      await ctx.plugin(NativeExecutor)
     },
   })
   await base
@@ -106,12 +109,11 @@ async function executeFixture(harness: Harness, toolName: string, callId: string
     },
   })
   harness.policy.tools.register(tool)
-  return harness.policy.tools.execute({
-    callId: callId as never,
+  return executeOne(harness.policy.tools, {
+    callId,
     name: toolName,
     arguments: {},
     agent: { session: { id: SESSION_ID, header: {} } } as never,
-    signal: new AbortController().signal,
   })
 }
 

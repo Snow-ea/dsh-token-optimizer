@@ -9,6 +9,8 @@ import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { executeOne } from './tool-call.js'
 import { SpillArchive, spillIdFor } from '../src/archive.js'
 import {
   buildCompressionReplacement,
@@ -66,6 +68,7 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
       await ctx.plugin(SystemPrompt, {})
       await ctx.plugin(ProjectionRegistry)
       await ctx.plugin(ToolRuntime, {})
+      await ctx.plugin(NativeExecutor)
     },
   })
   await base
@@ -133,12 +136,11 @@ async function executeFixture(harness: Harness, toolName: string, callId: string
     },
   })
   harness.policy.tools.register(tool)
-  return harness.policy.tools.execute({
-    callId: callId as never,
+  return executeOne(harness.policy.tools, {
+    callId,
     name: toolName,
     arguments: {},
     agent: { session: { id: SESSION_ID, header: {} } } as never,
-    signal: new AbortController().signal,
   })
 }
 
@@ -316,12 +318,11 @@ test('archive service verifies hashes, keeps lineage authorization, and never go
     assert.equal(await service.retrieve({ sessionId: SESSION_ID }, corruptSpillId), undefined)
 
     // retrieve_spill itself is not governed even though its result is large.
-    const retrieved = await harness.policy.tools.execute({
-      callId: 'call-retrieve' as never,
+    const retrieved = await executeOne(harness.policy.tools, {
+      callId: 'call-retrieve',
       name: 'retrieve_spill',
       arguments: { spillId: expected.spillId, offset: 0, limit: 200 },
       agent: { session: { id: SESSION_ID, header: {} } } as never,
-      signal: new AbortController().signal,
     })
     assert.equal(retrieved.isError, false)
     const block = retrieved.content[0]

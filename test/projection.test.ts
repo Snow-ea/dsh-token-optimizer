@@ -77,15 +77,18 @@ test('projection registry folds the new on-demand Session log API', async () => 
   await registry
   const registration = root.plugin({
     inject: ['sessionProjections'],
-    apply(ctx) {
-      ctx.sessionProjections.register(tokenOptimizerProjectionDefinition)
+    async apply(ctx) {
+      await ctx.sessionProjections.register(tokenOptimizerProjectionDefinition)
     },
   })
   await registration
 
   assert.equal(session.seq, 1)
   assert.equal(session.snapshotEvents().length, 1)
-  assert.equal(root.sessionProjections.stateOf(session, 'tokenOptimizer')?.savedChars, 1200)
+  assert.equal(
+    (root.sessionProjections.stateOf(session, 'tokenOptimizer') as { savedChars: number } | undefined)?.savedChars,
+    1200,
+  )
   assert.equal(root.sessionProjections.snapshot(session).values.tokenOptimizer?.compressedResults, 1)
 
   await registration.dispose()
