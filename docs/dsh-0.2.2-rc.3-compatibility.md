@@ -200,4 +200,10 @@ package's own bridge source. The native path is covered end to end above.
 - [x] `tsc` + client bundle + 39/39 tests.
 - [x] Gate matrix and isolated `--dump-config`.
 - [x] Headless e2e: compress, archive, retrieve, projection, cross-lineage refusal.
+- [x] GitHub: `main` at `fe85b84` and annotated tag `v0.2.6` (pushed manually; remote refs verified through the GitHub API).
+- [x] npm published `dsh-token-optimizer@0.2.6`: `dist-tags.latest`, `gitHead fe85b84`, 49 files / 75,690 B,
+      sha512 `5O6nKBOZa8hcfM5Cur2+X9sCQyCw/iSBxmeiSz+08OrmyrbDFP0CMMaONKCa0MRBeBhBbINglr0wQ+rHNM1jrA==`.
+- [x] Web profile installed `0.2.6`: `--dump-config` exit 0, 1,365-line tree, zero skip/incompatible lines,
+      optimizer row present with `governance: true`.
+- [x] Desktop profile dependency upgraded to `0.2.6`; it stays out of `dsh.profile.bundles`.
 - [ ] PTC e2e on a host where spawn works (blocked locally by `spawn EPERM`).
