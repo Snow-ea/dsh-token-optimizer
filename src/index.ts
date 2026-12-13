@@ -11,9 +11,9 @@ import '@deepseek-ai/dsh-session'
 import '@deepseek-ai/dsh-session-projection'
 import '@deepseek-ai/dsh-spill'
 import '@deepseek-ai/dsh-tools'
-// 0.2.2 moved the PTC dispatch-log contract out of dsh-tools into the PTC executor
-// plugin, which owns the event augmentation; import its types without a runtime dep.
-import type {} from '@deepseek-ai/dsh-tool-executor-ptc'
+// The PTC registry owns the dispatch-log contract (0.3.0 renamed the executor
+// plugins to tool registries); import its types without a runtime dependency.
+import type {} from '@deepseek-ai/dsh-tool-registry-ptc'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
 import { defineTool } from '@deepseek-ai/dsh-tools'

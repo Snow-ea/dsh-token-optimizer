@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { Session } from '@deepseek-ai/dsh-session-store'
 import ProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { installTestSessionData } from './session-data.js'
 import { formatCompressionNotice } from '../src/compression.js'
 import { tokenOptimizerProjectionDefinition } from '../src/projection-host.js'
 
@@ -57,39 +59,35 @@ test('projection registry folds the new on-demand Session log API', async () => 
     1200,
     `sha256:${'d'.repeat(64)}`,
   )
-  const session = Session.create(SessionId('session-projection'))
-  session.append(
-    'tool/result',
-    {
-      turn: 0,
-      step: 0,
-      message: createToolResultMessage({
-        callId: ToolCallId('call-projection'),
-        content: [{ type: 'text', text: `body\n\n${notice}` }],
-        isError: false,
-      }),
-    },
-    { surfaceOp: 'append' },
-  )
-
   const root = new Context()
+  installTestSessionData(root)
   const registry = root.plugin(ProjectionRegistry)
   await registry
-  const registration = root.plugin({
-    inject: ['sessionProjections'],
-    async apply(ctx) {
-      await ctx.sessionProjections.register(tokenOptimizerProjectionDefinition)
-    },
-  })
-  await registration
+  const sessionId = SessionId('session-projection')
+  const session = Session.fromData(await root.sessionData.create(sessionId), { mode: 'create' })
+  session.append([
+    [
+      'tool/result',
+      {
+        turn: 0,
+        step: 0,
+        message: createToolResultMessage({
+          callId: ToolCallId('call-projection'),
+          content: [{ type: 'text', text: `body\n\n${notice}` }],
+          isError: false,
+        }),
+      },
+      { surfaceOp: 'append' },
+    ],
+  ])
+
+  const registration = await root.sessionProjections.register(tokenOptimizerProjectionDefinition)
 
   assert.equal(session.seq, 1)
   assert.equal(session.snapshotEvents().length, 1)
-  assert.equal(
-    (root.sessionProjections.stateOf(session, 'tokenOptimizer') as { savedChars: number } | undefined)?.savedChars,
-    1200,
-  )
-  assert.equal(root.sessionProjections.snapshot(session).values.tokenOptimizer?.compressedResults, 1)
+  const state = registration.stateOf(session) as { savedChars: number; compressedResults: number } | undefined
+  assert.equal(state?.savedChars, 1200)
+  assert.equal(state?.compressedResults, 1)
 
   await registration.dispose()
   await registry.dispose()

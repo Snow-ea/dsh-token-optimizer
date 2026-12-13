@@ -2,40 +2,24 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
 import TokenOptimizerCompactionEngine from '../src/engine.js'
+import { mountCoreServices } from './runtime.js'
 import { apply } from '../src/index.js'
 
 test('engine entry defaults compaction pressure to 62.5 percent', async () => {
   const root = new Context()
-  const base = root.plugin({
-    apply(ctx) {
-      ctx.provide('llm', {})
-      ctx.provide('tokenMeter', {})
-      ctx.provide('sessions', {})
-    },
-  })
-  await base
+  const disposeCore = await mountCoreServices(root, { withSystemPrompt: false, withTools: false })
   const engine = root.plugin(TokenOptimizerCompactionEngine, { auto: false })
   await engine
   assert.equal(root.compaction.constructor.name, 'TokenOptimizerCompactionEngine')
   assert.equal((root.compaction as TokenOptimizerCompactionEngine).config.thresholdRatio, 0.625)
   await engine.dispose()
-  await base.dispose()
+  await disposeCore()
 })
 
 test('root engine registers an automatic pressure listener', async () => {
   const root = new Context()
-  const base = root.plugin({
-    apply(ctx) {
-      ctx.provide('llm', {})
-      ctx.provide('tokenMeter', {})
-      ctx.provide('sessions', {})
-    },
-  })
-  await base
+  const disposeCore = await mountCoreServices(root, { withSystemPrompt: false, withTools: false })
   const engineFiber = root.plugin(TokenOptimizerCompactionEngine)
   await engineFiber
 
@@ -46,7 +30,9 @@ test('root engine registers an automatic pressure listener', async () => {
     calls += 1
     return null
   }
-  const agent = {} as never
+  const agent = {
+    session: { id: 'session-engine-pressure', header: {}, requestHeader: () => undefined },
+  } as never
   await agentEvents(root, agent).waterfall(
     'agent/pre-step',
     {
@@ -61,24 +47,15 @@ test('root engine registers an automatic pressure listener', async () => {
 
   assert.equal(calls, 1)
   await engineFiber.dispose()
-  await base.dispose()
+  await disposeCore()
 })
 
 test('policy startup is atomic when a compaction provider already exists', async () => {
   const root = new Context()
-  const base = root.plugin({
-    async apply(ctx) {
-      ctx.provide('llm', {})
-      ctx.provide('tokenMeter', {})
-      ctx.provide('sessions', {})
-      ctx.provide('compaction', {})
-      ctx.provide('spillStore', { async saveText() { return { locator: 'x', bytes: 0, retrievalHint: 'x' } } })
-      await ctx.plugin(SystemPrompt, {})
-      await ctx.plugin(ProjectionRegistry)
-      await ctx.plugin(ToolRuntime, {})
-    },
+  const disposeCore = await mountCoreServices(root, {
+    extraServices: { compaction: {} },
+    spillStore: { async saveText() { return { locator: 'x', bytes: 0, retrievalHint: 'x' } } },
   })
-  await base
   const policy = root.plugin({
     inject: ['tools', 'sessionProjections'],
     async apply(ctx) {
@@ -87,7 +64,7 @@ test('policy startup is atomic when a compaction provider already exists', async
   })
   await assert.rejects(async () => await policy)
   assert.equal(root.tools.get('retrieve_spill'), undefined)
-  await base.dispose()
+  await disposeCore()
 })
 
 /** Mirrors the config the shipped `cordis.patch.yml` installs for this bundle. */
@@ -108,18 +85,9 @@ async function bootOptimizer(config: Parameters<typeof apply>[1]): Promise<{
   dispose: () => Promise<void>
 }> {
   const root = new Context()
-  const base = root.plugin({
-    async apply(ctx) {
-      ctx.provide('llm', {})
-      ctx.provide('tokenMeter', {})
-      ctx.provide('sessions', {})
-      ctx.provide('spillStore', { async saveText() { return { locator: 'x', bytes: 0, retrievalHint: 'x' } } })
-      await ctx.plugin(SystemPrompt, {})
-      await ctx.plugin(ProjectionRegistry)
-      await ctx.plugin(ToolRuntime, {})
-    },
+  const disposeCore = await mountCoreServices(root, {
+    spillStore: { async saveText() { return { locator: 'x', bytes: 0, retrievalHint: 'x' } } },
   })
-  await base
   const policy = root.plugin({
     inject: ['tools', 'sessionProjections'],
     async apply(ctx) {
@@ -131,7 +99,7 @@ async function bootOptimizer(config: Parameters<typeof apply>[1]): Promise<{
     root,
     async dispose() {
       await policy.dispose()
-      await base.dispose()
+      await disposeCore()
     },
   }
 }

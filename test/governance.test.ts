@@ -6,10 +6,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { mountCoreServices } from './runtime.js'
 import { executeOne } from './tool-call.js'
 import { SpillArchive, spillIdFor } from '../src/archive.js'
 import {
@@ -53,25 +51,15 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
   const archiveRoot = await mkdtemp(join(tmpdir(), 'dsh-token-optimizer-governance-'))
   const mirrors: string[] = []
   const root = new Context()
-  const base = root.plugin({
-    async apply(ctx) {
-      ctx.provide('llm', {})
-      ctx.provide('tokenMeter', {})
-      ctx.provide('sessions', {})
-      ctx.provide('spillStore', {
-        async saveText(input: { content: string }) {
-          mirrors.push(input.content)
-          return { locator: 'backend-random', bytes: input.content.length, retrievalHint: 'unavailable in test' }
-        },
-      })
-      if (options.governor !== undefined) ctx.provide('tokenGovernance', options.governor)
-      await ctx.plugin(SystemPrompt, {})
-      await ctx.plugin(ProjectionRegistry)
-      await ctx.plugin(ToolRuntime, {})
-      await ctx.plugin(NativeExecutor)
+  const disposeCore = await mountCoreServices(root, {
+    spillStore: {
+      async saveText(input: { content: string }) {
+        mirrors.push(input.content)
+        return { locator: 'backend-random', bytes: input.content.length, retrievalHint: 'unavailable in test' }
+      },
     },
+    extraServices: options.governor === undefined ? {} : { tokenGovernance: options.governor },
   })
-  await base
   const optimizer = root.plugin({
     inject: ['tools', 'sessionProjections'],
     async apply(ctx) {
@@ -94,7 +82,7 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
     mirrors,
     async dispose() {
       await optimizer.dispose()
-      await base.dispose()
+      await disposeCore()
       await rm(archiveRoot, { recursive: true, force: true })
     },
   }

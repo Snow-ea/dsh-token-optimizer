@@ -1,6 +1,6 @@
 # dsh-token-optimizer
 
-面向 DeepSeek Harness `0.2.2-rc.3` 的 Cordis 插件包，组合三类能力：
+面向 DeepSeek Harness `0.3.0-rc.1` 的 Cordis 插件包，组合三类能力：
 
 - `tools/post-execute` 上的确定性纯文本结果压缩，以及不改变 PTC 程序值的 `tools/ptc-dispatch-log` 持久日志压缩。
 - 基于官方 `BasicCompactionEngine` 的低阈值、缓存复用 compaction adapter，直接继承新版本的强类型 Session 与图片压力计量。
@@ -233,7 +233,8 @@ node benchmarks/summarize-session.mjs <session.jsonl.zstd> "BENCHMARK_DONE: HYDR
 | `0.2.3` | `0.1.5-rc.1` … `0.2.x` | 已被取代 |
 | `0.2.4` | `0.1.5-rc.1` … `0.2.x` | 已被取代 |
 | `0.2.5` | `0.1.5-rc.1` … `0.2.x` | 已被取代 |
-| `0.2.6` | `0.1.5-rc.1` … `0.2.x` | 当前正式插件版本 |
+| `0.2.6` | `0.1.5-rc.1` … `0.2.x` | 已被取代 |
+| `0.2.7` | `0.1.5-rc.1` … `0.3.0-rc.x` | 当前正式插件版本 |
 
 `0.2.0` 不再依赖已退出新 Web 栈的 `@deepseek-ai/dsh-client-runtime`，Client dashboard 改用拆分后的 Conversation、Renderer 和 Session contract；projection 通过 `seq`、`eventAt()`、`snapshotEvents()` 驱动，不读取已移除的 `Session.events`；PTC nested dispatch 的完整程序值保持不变，只压缩 `tools/ptc-dispatch-log` 的持久副本。完整变更依据和验证矩阵见 [`docs/dsh-0.1.2-rc.1-compatibility.md`](docs/dsh-0.1.2-rc.1-compatibility.md)。
 
@@ -245,6 +246,8 @@ node benchmarks/summarize-session.mjs <session.jsonl.zstd> "BENCHMARK_DONE: HYDR
 
 `0.2.4` 适配 `0.2.1-rc.2`。**没有任何插件接口面的声明以本插件可观测的方式发生变化，源码一行未改**：审计的 16 个包里有 13 个的 `.d.ts` 有差异，但差异全部是新增、内部 companion 模块或注释重写；本插件最依赖的三个契约包（`dsh-compaction-basic`、`dsh-session-projection`、`dsh-spill`）逐字节相同，`cordis` 4.0.5 与 `schemastery` 3.18.5 的声明也与旧版完全一致。`0.2.1-rc.2` 新增的 `engines.dsh` 门禁优先级高于 peer 范围，本插件刻意继续只用 peer 形式，保持单一权威要求面。本版用于重新钉住通过验证的依赖闭包，并在真实 `0.2.1-rc.2` headless 会话上复核 压缩 → 归档 → 取回 全链路。完整审计见 [`docs/dsh-0.2.1-rc.2-compatibility.md`](docs/dsh-0.2.1-rc.2-compatibility.md)。
 
+`0.2.7` 适配 `0.3.0-rc.1`。执行器插件改名为 tool registry，PTC dispatch-log 契约从 `@deepseek-ai/dsh-tool-executor-ptc` 移到 `@deepseek-ai/dsh-tool-registry-ptc`；插件只改类型导入，运行时 waterfall 与嵌套压缩守卫不变。`schemastery` 固定到运行时同款 `3.20.0`（两份会令 compaction engine 导出的 `Config` 类型无法命名，TS2742），测试框架跟随 0.3.0 的 fiber 作用域服务、`sessionData` 承载的 projection cells、新的 detached `Session` 构造与 engine 的 request-header 读取。`cordis` 升到 `4.2.0`，公开 `Context` 接口不变；`useTheme` 标准 prop 由宿主注入，dashboard 无需私有主题源。`<0.3.0` peer 窗口仍接受 `0.3.0-rc.1`，正式 `0.3.0` 发布后会重新审计再放行。已在真实 `0.3.0-rc.1` headless 会话验收：38,499 字符工具结果压缩为 1,325 字符 `mode=large` spill，归档 SHA-256 与 spill id 一致，同 lineage `retrieve_spill` 成功，`tokenOptimizer` projection 正确折叠。完整审计见 [`docs/dsh-0.3.0-rc.1-compatibility.md`](docs/dsh-0.3.0-rc.1-compatibility.md)。
+
 `0.2.6` 适配 `0.2.2-rc.3`。这是自 `0.1.7-rc.2` 以来第一次真正改动插件所使用契约的升级：`tools/ptc-dispatch-log` 从 `dsh-tools` 搬到新的 `@deepseek-ai/dsh-tool-executor-ptc`（只加类型导入，运行时监听器不变），`ctx.sessionProjections.register` 变为异步且必须 await，工具执行改为可插拔的批量执行器（测试适配；插件运行时接口不变），`zod` 固定到运行时同款 `4.6.6` 以避免 projection schema 出现两份类型身份。`cordis` 升到 `4.1.0`，其公开 `Context` 接口不变。`>=0.1.5-rc.1 <0.3.0` peer 窗口在 `0.2.2-rc.3` 上继续加载、仍拒绝 `0.3.0`。已在真实 `0.2.2-rc.3` headless 会话完成验收：38,499 字符工具结果压缩为 1,325 字符的 `mode=large` spill，归档文件 SHA-256 与 spill id 完全一致，同 lineage 用 `retrieve_spill` 成功取回，跨 lineage 被拒绝，`tokenOptimizer` projection 正确折叠节省量。完整审计见 [`docs/dsh-0.2.2-rc.3-compatibility.md`](docs/dsh-0.2.2-rc.3-compatibility.md)。
 
 `0.2.5` 适配 `0.2.1-rc.5`。**16 个包里有 15 个的 `.d.ts` 逐字节相同，唯一变化的 `dsh-client-ui-conversation` 全部是追加**（View tab 与 pin、header 的 More 菜单、草稿处理、`MessageSubmissionState.newSession`/`agentPreset`），因此源码一行未改，真实 `0.2.1-rc.5` 依赖闭包上 24/24 测试全绿。宿主门禁实现与 `0.2.1-rc.2` 逐字节相同，现有 `>=0.1.5-rc.1 <0.3.0` peer 窗口在 `0.2.1-rc.5` 上继续加载、仍拒绝 `0.3.0`；并在真实 `0.2.1-rc.5` headless 会话上完成 压缩 → 归档 → 取回 全链路验收：34,532 字符工具结果压缩为 `mode=large` spill，归档文件 SHA-256 与 spill id 完全一致，后续回合用 `retrieve_spill` 成功取回，`tokenOptimizer` projection 正确折叠节省量。完整审计见 [`docs/dsh-0.2.1-rc.5-compatibility.md`](docs/dsh-0.2.1-rc.5-compatibility.md)。
@@ -253,7 +256,7 @@ node benchmarks/summarize-session.mjs <session.jsonl.zstd> "BENCHMARK_DONE: HYDR
 
 ## 构建
 
-`pnpm-lock.yaml` 将本工作区开发图锁定到 `0.2.2-rc.3`，并将 Cordis 锁定到 `4.1.0`，使类型检查针对当前 DSH RC 运行时协议。
+`pnpm-lock.yaml` 将本工作区开发图锁定到 `0.3.0-rc.1`，并将 Cordis 锁定到 `4.2.0`，使类型检查针对当前 DSH RC 运行时协议。
 
 ```powershell
 # 在仓库根目录执行
@@ -278,10 +281,10 @@ Get-Content .\lib\client.js -TotalCount 2
 
 ## 公开安装
 
-使用 DSH `0.2.2-rc.3` 的用户可把 `0.2.6` root bundle 安装到 Web profile：
+使用 DSH `0.3.0-rc.1` 的用户可把 `0.2.7` root bundle 安装到 Web profile：
 
 ```powershell
-dsh plugin --profile web add dsh-token-optimizer@0.2.6
+dsh plugin --profile web add dsh-token-optimizer@0.2.7
 ```
 
 `dsh plugin` 会在目标 profile 目录中转发给 pnpm，并识别包内的 `dsh.bundle.patch`，将 bundle 加入该 profile 的有序层列表。安装后需重启已有的 `dsh web` 进程。
@@ -341,7 +344,7 @@ root engine 的 pressure/overflow listener 会接收四个内置模式的 agent 
 dsh web
 ```
 
-刷新 `http://127.0.0.1:3080`，新建一个选择任意内置模式的 session，即可直接体验全量 token 优化能力。插件不会自动修改已有用户 preset；从旧 DSH 版本复制的 `Token Optimizer` preset 切换到 `0.2.2-rc.3` 后应先按兼容性文档重新验证。Client HMR 只有 DSH checkout 中的 `pnpm run dev:web` 同时重建 browser bundle 时可用，普通本地包变更仍需要 build、pack、安装和重启。
+刷新 `http://127.0.0.1:3080`，新建一个选择任意内置模式的 session，即可直接体验全量 token 优化能力。插件不会自动修改已有用户 preset；从旧 DSH 版本复制的 `Token Optimizer` preset 切换到 `0.3.0-rc.1` 后应先按兼容性文档重新验证。Client HMR 只有 DSH checkout 中的 `pnpm run dev:web` 同时重建 browser bundle 时可用，普通本地包变更仍需要 build、pack、安装和重启。
 
 ## 测试
 
@@ -357,7 +360,7 @@ pnpm run check
 - 新 archive 实例（模拟重启）后的完整恢复、fork lineage 恢复与无关系 session 拒绝。
 - 并发同一 SPILL_ID 的原子提交，以及损坏 artifact 的哈希拒绝。
 - engine 的默认 62.5% 阈值与 provider 冲突时的原子失败。
-- DSH `0.2.2-rc.3` 的 `SessionProjectionRegistry`、`snapshotEvents()` 与 state/wire projection fold。
+- DSH `0.3.0-rc.1` 的 `SessionProjectionRegistry`、`snapshotEvents()` 与 state/wire projection fold。
 - 真实 `ToolRuntime.execute()` 的正常 accepted result、`retrieve_spill`、持久 archive 读取、downstream value replacement，以及失败结果绝不 spill。
 - scope-routed root pressure listener 与 `tools/ptc-dispatch-log` 的可恢复日志压缩。
 
