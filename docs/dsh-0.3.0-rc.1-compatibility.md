@@ -136,5 +136,38 @@ directly; the native path is covered end to end above.
 - [x] `tsc` source + tests, client bundle, 39/39 tests.
 - [x] Real gate and isolated `--dump-config`.
 - [x] Headless e2e: compress, archive, retrieve, projection.
+- [x] `npm publish` of `0.2.7` and registry payload verification.
+- [x] GitHub `main` and annotated `v0.2.7` on `c214a7a`.
+- [x] Web profile install and gate re-check on `0.3.0-rc.1`.
+- [x] Stale `lib/client.js` in the release commit repaired on `main`.
 - [ ] PTC e2e on a host where the PTC worker can spawn.
 - [ ] Final `0.3.0` re-audit and peer-window widening.
+
+## 7. Release verification
+
+`0.2.7` was published from this working copy after the tag was cut, so the audit closes with the
+registry, ref and install evidence rather than the local build alone.
+
+| Surface | Evidence |
+| --- | --- |
+| npm | `dist-tags.latest = 0.2.7`, `gitHead c214a7a`, 50 files, 78,893-byte tarball, 266,557 bytes unpacked, `sha512-wksZP8ZBRGT2fiefTHuYuYomUvR7fGRoeqeo68T0um8bHIgdNTUUpm7GXIZYBxrQWITLy3mASy0QMUkwlddMZA==` |
+| GitHub | `main = c214a7a`, annotated tag `v0.2.7` = `d2b1ff8` → `c214a7a` |
+| Payload | the registry tarball extracts to the same 50 files, hashes included, as a `npm pack` of the repaired tree |
+| Web profile | `dsh-token-optimizer@0.2.7` installed; `--profile web --dump-config` exits 0 with 1,459 lines, the optimizer row and configuration intact, and no `skipping profile bundle` line |
+| Desktop profile | dependency and `node_modules` both `0.2.7`; the already-running app keeps `0.2.6` in memory until restart, and the two share identical runtime behaviour |
+
+### Client bundle shipped stale in the release commit
+
+`npm run build` writes `lib/client.js` twice: `tsc` emits the plain ESM module, then
+`scripts/build-client.mjs` bundles it and wraps the result in `window.__ModuleLoader__.load`, the
+form the host's client loader registers. The `0.2.7` release commit captured the `tsc` intermediate
+(4,548 bytes, starting with `import * as React from 'react'`), so the tag and a clean-clone
+`npm pack` carried a module the host cannot load. The registry tarball was unaffected because
+`prepublishOnly` reran the build before packing and shipped the wrapped 6,134-byte bundle.
+
+The gap is repaired on `main` by committing the build output: a clean tree now reproduces the
+published payload byte for byte, and `npm run build` is idempotent against the committed file.
+The `v0.2.7` tag is deliberately not moved — npm already carries the correct payload and its
+`gitHead` still resolves to the tagged commit — so the only behaviour that changes is that
+git-based installs and clean-clone packs now match what the registry serves.
+
