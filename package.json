@@ -78,7 +78,8 @@
     "test": "npm run build:test && node --test .test-dist/test/*.test.js",
     "build:test": "tsc -p tsconfig.test.json",
     "check": "npm run build && npm test",
-    "prepublishOnly": "npm run check"
+    "verify:build-committed": "node scripts/verify-build-committed.mjs",
+    "prepublishOnly": "npm run check && npm run verify:build-committed"
   },
   "dsh": {
     "bundle": {

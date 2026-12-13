@@ -171,3 +171,8 @@ The `v0.2.7` tag is deliberately not moved — npm already carries the correct p
 `gitHead` still resolves to the tagged commit — so the only behaviour that changes is that
 git-based installs and clean-clone packs now match what the registry serves.
 
+`prepublishOnly` now runs `verify:build-committed` after the build and test gate. It compares the
+committed `lib/client.js` with the freshly built one and refuses to publish when they differ,
+naming the tsc-intermediate case explicitly; outside a git checkout the check reports that it was
+skipped instead of failing.
+
