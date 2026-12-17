@@ -11,7 +11,13 @@ import { executeOne } from './tool-call.js'
 import { SpillArchive } from '../src/archive.js'
 import { apply } from '../src/index.js'
 
-async function createRuntime(): Promise<{
+interface CreateRuntimeOptions {
+  /** Match a preset that limits its native root with tool-registry-native's allow list. */
+  readonly nativeAllow?: readonly string[]
+  readonly withNativeRegistry?: boolean
+}
+
+async function createRuntime(options: CreateRuntimeOptions = {}): Promise<{
   readonly root: Context
   readonly policy: Context
   readonly archiveRoot: string
@@ -28,6 +34,8 @@ async function createRuntime(): Promise<{
         return { locator: 'backend-random', bytes: input.content.length, retrievalHint: 'unavailable in test' }
       },
     },
+    ...(options.nativeAllow === undefined ? {} : { nativeAllow: options.nativeAllow }),
+    ...(options.withNativeRegistry === undefined ? {} : { withNativeRegistry: options.withNativeRegistry }),
   })
   const optimizer = root.plugin({
     inject: ['tools', 'sessionProjections'],
@@ -114,6 +122,86 @@ test('ToolRuntime compresses a normal accepted result and retrieve restores it',
   }
 })
 
+test('a chat-restricted native root skips spilling when retrieve_spill is hidden (0.3.0-rc.3)', async () => {
+  const runtime = await createRuntime({ nativeAllow: ['optimizer_fixture'] })
+  try {
+    const original = `head\n\n\n${'repeat\n'.repeat(100)}tail`
+    const tool = defineTool({
+      name: 'optimizer_fixture',
+      description: 'test fixture',
+      parameters: {},
+      output: {
+        schema: { type: 'string' },
+        render(_args, value) {
+          return [{ type: 'text', text: value }]
+        },
+      },
+      async execute() {
+        return original
+      },
+    })
+    runtime.policy.tools.register(tool)
+    const agent = { session: { id: 'session-chat-restricted', header: {} } }
+    assert.deepEqual(runtime.root.tools.getAll(agent as never).map(definition => definition.name), ['optimizer_fixture'])
+    assert.equal(runtime.root.tools.get('retrieve_spill', agent as never), undefined)
+
+    const result = await executeOne(runtime.policy.tools, {
+      callId: 'call-chat-restricted',
+      name: 'optimizer_fixture',
+      arguments: {},
+      agent: agent as never,
+    })
+    assert.equal(result.isError, false)
+    assert.equal(result.content[0]?.type, 'text')
+    assert.equal(result.content[0]?.text, original)
+    assert.doesNotMatch(result.content[0]?.text ?? '', /SPILL_ID:/)
+    assert.equal(runtime.mirrors.length, 0)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a PTC root that exposes only run_code still allows compression', async () => {
+  const runtime = await createRuntime({ withNativeRegistry: false })
+  try {
+    const original = `head\n\n\n${'program\n'.repeat(100)}tail`
+    const tool = defineTool({
+      name: 'ptc_program_fixture',
+      description: 'test fixture',
+      parameters: {},
+      output: {
+        schema: { type: 'string' },
+        render(_args, value) {
+          return [{ type: 'text', text: value }]
+        },
+      },
+      async execute() {
+        return original
+      },
+    })
+    runtime.policy.tools.register(tool)
+    const agent = { session: { id: 'session-ptc-root', header: {} } }
+    const programEntry = { name: 'run_code' } as never
+    runtime.root.tools.setRoot({
+      register() { return () => {} },
+      include() { return () => {} },
+      get(name: string) { return name === 'run_code' ? programEntry : name === 'ptc_program_fixture' ? tool : undefined },
+      getAll() { return [programEntry] },
+    })
+    assert.deepEqual(runtime.root.tools.getAll(agent as never).map(definition => definition.name), ['run_code'])
+
+    const result = await executeOne(runtime.policy.tools, {
+      callId: 'call-ptc-root',
+      name: 'ptc_program_fixture',
+      arguments: {},
+      agent: agent as never,
+    })
+    assert.equal(result.isError, false)
+    assert.match(result.content[0]?.type === 'text' ? result.content[0].text : '', /SPILL_ID: sha256:[a-f0-9]{64}/)
+  } finally {
+    await runtime.dispose()
+  }
+})
 test('PTC dispatch logs are compressed and archived through the scoped waterfall', async () => {
   const runtime = await createRuntime()
   try {

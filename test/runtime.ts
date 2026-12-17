@@ -10,6 +10,10 @@ export interface MountCoreOptions {
   readonly extraServices?: Readonly<Record<string, unknown>>
   readonly withSystemPrompt?: boolean
   readonly withTools?: boolean
+  /** rc.3 native-root allow list, e.g. the chat preset's [web_search, web_fetch]. */
+  readonly nativeAllow?: readonly string[]
+  /** Mount the default native root. Set false to install a test root (e.g. a PTC-like one) instead. */
+  readonly withNativeRegistry?: boolean
 }
 
 /**
@@ -34,7 +38,13 @@ export async function mountCoreServices(
   if (options.withSystemPrompt !== false) fibers.push(await root.plugin(SystemPrompt, {}))
   if (options.withTools !== false) {
     fibers.push(await root.plugin(ToolRuntime, {}))
-    fibers.push(await root.plugin(NativeExecutor))
+    if (options.withNativeRegistry !== false) {
+      if (options.nativeAllow === undefined) {
+        fibers.push(await root.plugin(NativeExecutor))
+      } else {
+        fibers.push(await root.plugin(NativeExecutor, { allow: [...options.nativeAllow] }))
+      }
+    }
   }
   return async () => {
     for (const fiber of fibers.reverse()) await fiber.dispose()

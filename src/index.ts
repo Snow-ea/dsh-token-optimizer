@@ -16,7 +16,7 @@ import '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-tool-registry-ptc'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 import { SpillArchive, spillIdFor } from './archive.js'
 import {
   buildCompressionReplacement,
@@ -373,6 +373,30 @@ function governanceServiceOf(ctx: Context, enabled: boolean): TokenGovernanceSer
 }
 
 /**
+ * Whether the model can follow a spill notice for this call.
+ *
+ * A native root can be narrowed per scope: DSH 0.3.0-rc.3's chat preset limits
+ * its tool-registry-native root to web_search/web_fetch, which also hides this
+ * plugin's root-registered retrieve_spill. Emitting a spill notice there would
+ * point the model at a tool that fails as UNKNOWN_TOOL and the trimmed content
+ * would be unrecoverable, so such a result must pass through uncompressed.
+ *
+ * A PTC root is different: getAll() exposes only its run_code program entry,
+ * while every registration stays callable as a program binding. `run_code`
+ * therefore means retrieval is still reachable from the model's program.
+ */
+function retrievalReachable(ctx: Context, scope: object | undefined): boolean {
+  try {
+    const offered = ctx.tools.getAll(scope)
+    return offered.some(tool => tool.name === RETRIEVE_TOOL_NAME || tool.name === RUN_CODE_NAME)
+  } catch {
+    // A missing/unavailable registry must never turn a successful tool result
+    // into an error; declining to compress is the safe outcome.
+    return false
+  }
+}
+
+/**
  * One governor review with a hard fallback: any throw or rejection (including
  * a timeout rejection from the governor) keeps TO's deterministic policy.
  */
@@ -504,6 +528,7 @@ export async function apply(ctx: Context, config: TokenOptimizerConfig = {}): Pr
 
     const candidate = compressionCandidate(original, resolved)
     if (candidate === undefined) return decision
+    if (!retrievalReachable(ctx, exec.agent)) return decision
 
     const parentSessionId = exec.agent?.session.header.parentSession
     try {

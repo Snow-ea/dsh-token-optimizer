@@ -1,6 +1,6 @@
 {
   "name": "dsh-token-optimizer",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Deterministic, recoverable tool-result compression and cache-aware compaction for DeepSeek Harness",
   "icon": "./icon.svg",
   "keywords": [
@@ -71,6 +71,7 @@
     "docs/dsh-0.2.2-rc.3-compatibility.md",
     "docs/dsh-0.3.0-rc.1-compatibility.md",
     "docs/dsh-0.3.0-rc.2-compatibility.md",
+    "docs/dsh-0.3.0-rc.3-compatibility.md",
     "README.zh.md",
     "LICENSE"
   ],
@@ -96,7 +97,7 @@
     }
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "3.20.0",
+    "@deepseek-ai/schemastery": "3.20.1",
     "zod": "4.6.6"
   },
   "peerDependencies": {
@@ -173,26 +174,26 @@
     "esbuild": "^0.25.0",
     "typescript": "^5.7.0",
     "react": "^18.2.0",
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-session": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-compaction": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-compaction-basic": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-home-paths": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-session": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-session-data": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-session-store": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-scope": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-spill": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-token-meter": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-tool-registry-ptc": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.2"
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-session": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-compaction": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-compaction-basic": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-home-paths": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-scope": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-spill": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-token-meter": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tool-registry-ptc": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.3"
   }
 }
