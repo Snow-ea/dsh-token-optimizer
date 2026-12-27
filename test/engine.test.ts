@@ -71,7 +71,6 @@ test('policy startup is atomic when a compaction provider already exists', async
 const BUNDLE_CONFIG = {
   compaction: true,
   thresholdRatio: 0.625,
-  retainRatio: 0.16,
   auto: true,
   smallResultChars: 1200,
   largeResultChars: 12000,
@@ -155,11 +154,19 @@ test('every compaction policy field reaches the engine through the plugin config
   const policy = {
     thresholdRatio: 0.5,
     headroomTokens: 4096,
+    retainTail: true,
     retainRatio: 0.25,
+    quoteRatio: 0.1,
+    quoteTokens: 2048,
+    quoteBeforeSummary: true,
+    includeFailedToolCalls: true,
     summarizationProvider: 'policy-provider',
     summarizationModel: 'policy-model',
     maxTokens: 2048,
-    compactionRetries: 3,
+    minSummaryTokens: 1024,
+    maxSummaryOmissions: 2,
+    summaryToolResultLimits: { thresholdChars: 1000, headChars: 600, tailChars: 300 },
+    maxPressureFailures: 2,
     maxOverflowRetries: 4,
     auto: false,
   } as const
@@ -169,9 +176,17 @@ test('every compaction policy field reaches the engine through the plugin config
     const engine = boot.root.compaction as TokenOptimizerCompactionEngine
     const resolved = engine.config as unknown as Record<string, unknown>
     for (const [field, expected] of Object.entries(policy)) {
-      assert.equal(resolved[field], expected, `compaction field "${field}" did not reach the engine`)
+      if (typeof expected === 'object') {
+        assert.deepEqual(resolved[field], expected, `compaction field "${field}" did not reach the engine`)
+      } else {
+        assert.equal(resolved[field], expected, `compaction field "${field}" did not reach the engine`)
+      }
     }
-    assert.deepEqual(resolved.modelPolicies, modelPolicies)
+    const resolvedPolicies = resolved.modelPolicies as Array<Record<string, unknown>>
+    assert.equal(resolvedPolicies.length, 1)
+    assert.equal(resolvedPolicies[0]?.provider, 'policy-provider')
+    assert.equal(resolvedPolicies[0]?.model, 'policy-model')
+    assert.equal(resolvedPolicies[0]?.thresholdRatio, 0.4)
   } finally {
     await boot.dispose()
   }

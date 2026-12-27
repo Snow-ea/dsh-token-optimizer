@@ -1,6 +1,6 @@
 # dsh-token-optimizer
 
-面向 DeepSeek Harness `0.3.0-rc.3` 的 Cordis 插件包，组合三类能力：
+面向 DeepSeek Harness `0.4.0-rc.1` 的 Cordis 插件包，组合三类能力：
 
 - `tools/post-execute` 上的确定性纯文本结果压缩，以及不改变 PTC 程序值的 `tools/ptc-dispatch-log` 持久日志压缩。
 - 基于官方 `BasicCompactionEngine` 的低阈值、缓存复用 compaction adapter，直接继承新版本的强类型 Session 与图片压力计量。
@@ -112,7 +112,7 @@ Retrieve the complete original with retrieve_spill(...).
 
 最后一点使摘要请求成为已预热会话前缀的扩展，而非重建 system prompt/tools schema，从而尽可能复用 provider KV cache。
 
-`dsh-token-optimizer/engine` 在同一个 Cordis realm 中必须是唯一的 `ctx.compaction` provider。安装 bundle 后，root engine 会跨 agent 监听 pressure/overflow 生命周期；Standard、PTC、创造模式中的隔离 stock engine 只作为 80% 的兜底，root engine 已在 62.5% 先完成压缩，因此不会重复压缩。若在同一个 preset realm 内手工替换 provider，仍不能与 stock `dsh-compaction-basic` 或提供同一服务的 dsh-headroom backend 并列加载。
+`dsh-token-optimizer/engine` 在同一个 Cordis realm 中必须是唯一的 `ctx.compaction` provider。安装 bundle 后，root engine 会跨 agent 监听 pressure/overflow 生命周期；Standard、PTC、创造模式中的隔离 stock engine 只作为 90% 的兜底，root engine 已在 62.5% 先完成压缩，因此不会重复压缩。若在同一个 preset realm 内手工替换 provider，仍不能与 stock `dsh-compaction-basic` 或提供同一服务的 dsh-headroom backend 并列加载。
 
 ## 开关：是否启用 62.5% 提前压缩
 
@@ -127,8 +127,8 @@ root engine 是插件自带的提前压缩能力，由 `compaction` 这一个布
 
 关闭后 root 不再挂载 `ctx.compaction`，也不再注册任何 pressure/overflow listener；工具结果压缩、`retrieve_spill`、session projection 与 Dashboard 全部保留。三点需要注意：
 
-1. **它关掉的是本插件的提前压缩，不是 DSH 的全部压缩。** Standard、PTC、创造模式随附的隔离 stock engine 仍以 80% 兜底，因此关闭后回到的是"未安装本插件时的 DSH 默认"；极简模式没有 compaction group，关闭后才是真正没有压缩。
-2. **配置是整体替换而非深合并。** 在 patch 里写出 `config` 会丢掉未写出的字段（`thresholdRatio`、`retainRatio`、`auto`、四个字符预算、`archiveRoot`）。当前这些字段的内部兜底值与 bundle 完全一致，所以只写 `compaction` 一项是安全的，并有回归测试锁定该等价性；若要同时指定其它项，请一并写全。
+1. **它关掉的是本插件的提前压缩，不是 DSH 的全部压缩。** Standard、PTC、创造模式随附的隔离 stock engine 仍以 90% 兜底，因此关闭后回到的是"未安装本插件时的 DSH 默认"；极简模式没有 compaction group，关闭后才是真正没有压缩。
+2. **配置是整体替换而非深合并。** 在 patch 里写出 `config` 会丢掉未写出的字段（`thresholdRatio`、`auto`、四个字符预算、`archiveRoot`）。当前这些字段的内部兜底值与 bundle 完全一致，所以只写 `compaction` 一项是安全的，并有回归测试锁定该等价性；若要同时指定其它项，请一并写全。
 3. **关闭后非 Web profile 不再需要兼容性文档 4.1 节的 overlay。** root engine 不再占用 `ctx.compaction`，headless 这类 profile 可直接启动；反之只要开关打开，overlay 仍然必需，缺失时会以 `service "compaction" has been registered at <BasicCompactionEngine>` 明确失败，而不是静默降级。
 
 阈值本身也可以调整，默认 `0.625`：
@@ -137,10 +137,9 @@ root engine 是插件自带的提前压缩能力，由 `compaction` 这一个布
 - id: dsh-token-optimizer
   config:
     thresholdRatio: 0.5
-    retainRatio: 0.16
 ```
 
-`retainRatio` 必须小于 `thresholdRatio`，否则原生引擎拒绝加载（报错来自 `BasicCompactionConfig`）。若你只想让引擎保留、但禁止本插件自动触发（手动 `/compact` 仍可用），可以设置 `auto: false`——它是原生字段，日常开关请仍用 `compaction`。
+DSH 0.4.0-rc.1 把默认的 compaction 形式改成了检查点：用 `quoteRatio` / `quoteTokens` 控制被引用为文本的近期对话。本插件跟随这一默认，不再自带已失效的 `retainRatio: 0.16`；没有 `retainTail` 时，`retainRatio` 与 `retainTokens` 不起作用。若要保留原来的原始消息尾部，请设 `retainTail: true`，再用小于 `thresholdRatio` 的 `retainRatio` 或 `retainTokens` 控制大小。新增的字段都会透传到 `BasicCompactionEngine`；上游已移除 `compactionRetries`。若你只想让引擎保留、但禁止本插件自动触发（手动 `/compact` 仍可用），可以设置 `auto: false`——它是原生字段，日常开关请仍用 `compaction`。
 
 ## Dashboard
 
@@ -235,7 +234,10 @@ node benchmarks/summarize-session.mjs <session.jsonl.zstd> "BENCHMARK_DONE: HYDR
 | `0.2.5` | `0.1.5-rc.1` … `0.2.x` | 已被取代 |
 | `0.2.6` | `0.1.5-rc.1` … `0.2.x` | 已被取代 |
 | `0.2.7` | `0.1.5-rc.1` … `0.3.0-rc.x` | 已被取代 |
-| `0.2.8` | `0.1.5-rc.1` … `0.3.0-rc.x` | 当前正式插件版本 |
+| `0.2.8` | `0.1.5-rc.1` … `0.3.0-rc.x` | 已被取代 |
+| `0.2.9` | `0.1.5-rc.1` … `0.4.0-rc.x` | 当前正式插件版本 |
+
+`0.2.9` 适配 `0.4.0-rc.1`。`dsh-compaction-basic` 的策略词汇新增了 `retainTail`、`quoteRatio`、`quoteTokens`、`quoteBeforeSummary`、`includeFailedToolCalls`、`minSummaryTokens`、`maxSummaryOmissions`、`summaryToolResultLimits`、`maxPressureFailures`，并移除了 `compactionRetries`。插件的 schema 与 engine forwarder 通过原有的两条编译期漂移断言覆盖了全部字段，peer 窗口放宽到 `<0.4.0`。默认 compaction 跟随 0.4.0 的“检查点引用近期对话”形式，不再自带已失效的 `retainRatio: 0.16`；要保留原始消息尾部，请设 `retainTail: true`。`cordis` 升到 4.3.0，`schemastery` 升到 3.21.0。完整审计见 [`docs/dsh-0.4.0-rc.1-compatibility.md`](docs/dsh-0.4.0-rc.1-compatibility.md)。
 
 `0.2.8` 适配 `0.3.0-rc.3`。内置 Chat preset 通过 `tool-registry-native` 新增的 `allow` 选项把原生工具根收窄为 `web_search`/`web_fetch`，同时隐藏了在根上注册的 `retrieve_spill`。优化器现在在调用方 Agent 的作用域既看不到 `retrieve_spill` 也看不到 PTC 的 `run_code` 时，跳过工具结果压缩，使 Chat 保留完整结果，而不是给出一个取回时必然 `UNKNOWN_TOOL` 的 spill 提示；PTC 程序内绑定仍按原样压缩。`cordis` 4.2.1 与 `schemastery` 3.20.1 是新的精确钉版，其余插件可见声明没有变化。完整审计见 [`docs/dsh-0.3.0-rc.3-compatibility.md`](docs/dsh-0.3.0-rc.3-compatibility.md)。
 
@@ -259,7 +261,7 @@ node benchmarks/summarize-session.mjs <session.jsonl.zstd> "BENCHMARK_DONE: HYDR
 
 ## 构建
 
-`pnpm-lock.yaml` 将本工作区开发图锁定到 `0.3.0-rc.3`，并将 Cordis 锁定到 `4.2.1`，使类型检查针对当前 DSH RC 运行时协议。
+`pnpm-lock.yaml` 将本工作区开发图锁定到 `0.4.0-rc.1`，并将 Cordis 锁定到 `4.3.0`，使类型检查针对当前 DSH RC 运行时协议。
 
 ```powershell
 # 在仓库根目录执行
@@ -284,10 +286,10 @@ Get-Content .\lib\client.js -TotalCount 2
 
 ## 公开安装
 
-使用 DSH `0.3.0-rc.3` 的用户可把 `0.2.8` root bundle 安装到 Web profile：
+使用 DSH `0.4.0-rc.1` 的用户可把 `0.2.9` root bundle 安装到 Web profile：
 
 ```powershell
-dsh plugin --profile web add dsh-token-optimizer@0.2.8
+dsh plugin --profile web add dsh-token-optimizer@0.2.9
 ```
 
 `dsh plugin` 会在目标 profile 目录中转发给 pnpm，并识别包内的 `dsh.bundle.patch`，将 bundle 加入该 profile 的有序层列表。安装后需重启已有的 `dsh web` 进程。
@@ -328,14 +330,13 @@ Web root bundle 现在同时启用 root-level 62.5% engine：
 ```yaml
 compaction: true
 thresholdRatio: 0.625
-retainRatio: 0.16
 auto: true
 archiveRoot: !!js dshHomePath('token-optimizer-spill')
 ```
 
 需要关闭这项提前压缩、或改用其它阈值，见下文《开关：是否启用 62.5% 提前压缩》。
 
-root engine 的 pressure/overflow listener 会接收四个内置模式的 agent 事件。Standard、PTC、创造模式仍保留各自 isolated stock engine，但 root engine 先在 62.5% 完成压缩，stock engine 只会在 root engine 没有完成时作为 80% 兜底；极简模式没有 compaction group，直接使用 root engine。因此下载后不需要创建任何新 preset。
+root engine 的 pressure/overflow listener 会接收四个内置模式的 agent 事件。Standard、PTC、创造模式仍保留各自 isolated stock engine，但 root engine 先在 62.5% 完成压缩，stock engine 只会在 root engine 没有完成时作为 90% 兜底；极简模式没有 compaction group，直接使用 root engine。因此下载后不需要创建任何新 preset。
 
 如需在一个用户自定义 preset 内彻底替换 isolated `ctx.compaction` provider，仍可使用 [`preset-cordis.yml`](preset-cordis.yml)；这不是内置模式的必需步骤。为保持所有替换内容可恢复，使用该片段时仍要禁用 `tool-result-pruner`：新版 DSH 的内置 pruner 会永久替换 session surface，但不会写入本插件的外部 archive。不要编辑 DSH 随附的 preset。
 
@@ -347,7 +348,7 @@ root engine 的 pressure/overflow listener 会接收四个内置模式的 agent 
 dsh web
 ```
 
-刷新 `http://127.0.0.1:3080`，新建一个选择任意内置模式的 session，即可直接体验全量 token 优化能力。插件不会自动修改已有用户 preset；从旧 DSH 版本复制的 `Token Optimizer` preset 切换到 `0.3.0-rc.3` 后应先按兼容性文档重新验证。Client HMR 只有 DSH checkout 中的 `pnpm run dev:web` 同时重建 browser bundle 时可用，普通本地包变更仍需要 build、pack、安装和重启。
+刷新 `http://127.0.0.1:3080`，新建一个选择任意内置模式的 session，即可直接体验全量 token 优化能力。插件不会自动修改已有用户 preset；从旧 DSH 版本复制的 `Token Optimizer` preset 切换到 `0.4.0-rc.1` 后应先按兼容性文档重新验证。Client HMR 只有 DSH checkout 中的 `pnpm run dev:web` 同时重建 browser bundle 时可用，普通本地包变更仍需要 build、pack、安装和重启。
 
 ## 测试
 
@@ -355,7 +356,7 @@ dsh web
 pnpm run check
 ```
 
-当前 20 项测试覆盖：
+当前 41 项测试覆盖：
 
 - 小结果 Unicode 边界、ANSI/空白/重复行确定性压缩。
 - medium `4096/1024` 头尾保留。
@@ -363,7 +364,7 @@ pnpm run check
 - 新 archive 实例（模拟重启）后的完整恢复、fork lineage 恢复与无关系 session 拒绝。
 - 并发同一 SPILL_ID 的原子提交，以及损坏 artifact 的哈希拒绝。
 - engine 的默认 62.5% 阈值与 provider 冲突时的原子失败。
-- DSH `0.3.0-rc.3` 的 `SessionProjectionRegistry`、`snapshotEvents()` 与 state/wire projection fold。
+- DSH `0.4.0-rc.1` 的 `SessionProjectionRegistry`、`snapshotEvents()` 与 state/wire projection fold。
 - 真实 `ToolRuntime.execute()` 的正常 accepted result、`retrieve_spill`、持久 archive 读取、downstream value replacement，以及失败结果绝不 spill。
 - scope-routed root pressure listener 与 `tools/ptc-dispatch-log` 的可恢复日志压缩。
 

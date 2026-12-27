@@ -10,7 +10,6 @@
         compaction: true
         governance: true
         thresholdRatio: 0.625
-        retainRatio: 0.16
         auto: true
         smallResultChars: 1200
         largeResultChars: 12000

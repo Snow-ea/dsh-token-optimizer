@@ -104,12 +104,24 @@ const RETRIEVE_TOOL_NAME = 'retrieve_spill'
 const compactionPolicyFields = {
   thresholdRatio: z.number(),
   headroomTokens: z.number().step(1).min(0),
+  retainTail: z.boolean(),
   retainRatio: z.number(),
   retainTokens: z.number().step(1).min(0),
+  quoteRatio: z.number(),
+  quoteTokens: z.number().step(1).min(0),
+  quoteBeforeSummary: z.boolean(),
+  includeFailedToolCalls: z.boolean(),
   summarizationProvider: z.string(),
   summarizationModel: z.string(),
   maxTokens: z.number().step(1).min(1),
-  compactionRetries: z.number().step(1).min(0),
+  minSummaryTokens: z.number().step(1).min(1),
+  maxSummaryOmissions: z.number().step(1).min(0),
+  summaryToolResultLimits: z.object({
+    thresholdChars: z.number().step(1).min(1),
+    headChars: z.number().step(1).min(0),
+    tailChars: z.number().step(1).min(0),
+  }),
+  maxPressureFailures: z.number().step(1).min(1),
   maxOverflowRetries: z.number().step(1).min(0),
 }
 
@@ -209,9 +221,25 @@ function compactionConfigOf(config: TokenOptimizerConfig): BasicCompactionConfig
       ? {}
       : { summarizationModel: config.summarizationModel }),
     ...(config.maxTokens === undefined ? {} : { maxTokens: config.maxTokens }),
-    ...(config.compactionRetries === undefined
+    ...(config.retainTail === undefined ? {} : { retainTail: config.retainTail }),
+    ...(config.quoteRatio === undefined ? {} : { quoteRatio: config.quoteRatio }),
+    ...(config.quoteTokens === undefined ? {} : { quoteTokens: config.quoteTokens }),
+    ...(config.quoteBeforeSummary === undefined
       ? {}
-      : { compactionRetries: config.compactionRetries }),
+      : { quoteBeforeSummary: config.quoteBeforeSummary }),
+    ...(config.includeFailedToolCalls === undefined
+      ? {}
+      : { includeFailedToolCalls: config.includeFailedToolCalls }),
+    ...(config.minSummaryTokens === undefined ? {} : { minSummaryTokens: config.minSummaryTokens }),
+    ...(config.maxSummaryOmissions === undefined
+      ? {}
+      : { maxSummaryOmissions: config.maxSummaryOmissions }),
+    ...(config.summaryToolResultLimits === undefined
+      ? {}
+      : { summaryToolResultLimits: config.summaryToolResultLimits }),
+    ...(config.maxPressureFailures === undefined
+      ? {}
+      : { maxPressureFailures: config.maxPressureFailures }),
     ...(config.maxOverflowRetries === undefined
       ? {}
       : { maxOverflowRetries: config.maxOverflowRetries }),
