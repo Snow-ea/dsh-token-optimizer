@@ -1,6 +1,6 @@
 # dsh-token-optimizer
 
-Deterministic, recoverable tool-result compression and cache-aware compaction for DeepSeek Harness `0.4.0-rc.1`.
+Deterministic, recoverable tool-result compression and cache-aware compaction for DeepSeek Harness `0.4.0-rc.2`.
 
 [中文文档](README.zh.md)
 
@@ -10,26 +10,36 @@ Deterministic, recoverable tool-result compression and cache-aware compaction fo
 - Compresses PTC sub-dispatch log copies without changing the complete structured values received by `run_code` programs.
 - Archives every lossy replacement and exposes `retrieve_spill` for exact, session-authorized recovery.
 - Provides a root-level `BasicCompactionEngine` adapter with a 62.5% default threshold while preserving DSH's cache-aware replay, branded Session API, and routed image accounting.
-- Adds a Web conversation dashboard through the split Conversation, Renderer, and Session client contracts.
+- Adds a compact composer-dock readout for the plugin's own token savings, compression count, and spill count without duplicating DSH's native statistics.
+- Provides the early-compaction switch and trigger threshold on the plugin's own **Settings** tab in DSH 0.4, persisted through DSH's settings form and applied live.
 - Declares a localized title, description, and icon so Plugin Manager shows it as a first-class bundle.
 
 ## Install
 
-Install the `0.2.9` bundle into a DSH `0.4.0-rc.1` Web profile:
+Install the `0.3.0` bundle into a DSH `0.4.0-rc.2` Web profile:
 
 ```sh
-dsh plugin --profile web add dsh-token-optimizer@0.2.9
+dsh plugin --profile web add dsh-token-optimizer@0.3.0
 ```
 
-Restart the existing `dsh web` process after installation. The bundle enables recoverable tool-result compression, spill retrieval, projection, the Web dashboard, and the 62.5% automatic compaction engine across all four shipped agent modes. No user preset copy is required.
+Restart the existing `dsh web` process after installation. The bundle enables recoverable tool-result compression, spill retrieval, projection, the compact composer readout, the plugin Settings tab, and the 62.5% automatic compaction engine across all four shipped agent modes. No user preset copy is required.
 
-The root engine observes each agent's pressure and overflow lifecycle. In Standard, PTC, and Creator modes it runs before the isolated stock engine, so the surface is reduced at 62.5% and the stock 90% fallback has no second reduction to perform. Minimal mode has no preset compaction group and uses the root engine directly. The optional [`preset-cordis.yml`](preset-cordis.yml) fragment remains for deployments that deliberately want to replace a preset's isolated provider itself; do not edit shipped presets. DSH `0.4.0-rc.1` ships the four presets as extra patch layers inside its Web bundle, so a user-copied preset from an older DSH should be revalidated against the current composition before reuse.
+The root engine observes each agent's pressure and overflow lifecycle. In Standard, PTC, and Creator modes it runs before the isolated stock engine, so the surface is reduced at 62.5% and the stock 90% fallback has no second reduction to perform. Minimal mode has no preset compaction group and uses the root engine directly. The optional [`preset-cordis.yml`](preset-cordis.yml) fragment remains for deployments that deliberately want to replace a preset's isolated provider itself; do not edit shipped presets. DSH `0.4.0-rc.2` ships the four presets as extra patch layers inside its Web bundle, so a user-copied preset from an older DSH should be revalidated against the current composition before reuse.
 
-DSH `0.4.0-rc.1` ships its own spill subsystem (`dsh-spill-local` plus `dsh-spill-policy` at `maxInlineTokens: 12500`). The optimizer keeps its durable archive as the retrieval authority and mirrors each replacement into that backend when it is present, so the two coexist without compressing the same result twice.
+DSH `0.4.0-rc.2` ships its own spill subsystem (`dsh-spill-local` plus `dsh-spill-policy` at `maxInlineTokens: 12500`). The optimizer keeps its durable archive as the retrieval authority and mirrors each replacement into that backend when it is present, so the two coexist without compressing the same result twice.
 
 Since DSH `0.1.7-rc.1` the host checks a plugin's `@deepseek-ai/dsh*` peer ranges at startup. **`0.2.0-rc.2` turned that check from fail-soft into fail-closed:** a bundle whose ranges do not match the runtime is refused outright rather than disabled in place. This plugin declares `>=0.1.5-rc.1 <0.4.0`, so one release covers `0.1.5-rc.3` through `0.4.0-rc.x` while explicitly refusing the unaudited final `0.4.0`. The previous `^0.1.5-rc.1` range could not reach `0.2.0` — a caret on a `0.x` version only authorises patch movement, which is why `0.2.2` is skipped on every `0.2.x` runtime. `0.2.1-rc.2` adds an optional `engines.dsh` range that would take precedence over the peers when present; this plugin deliberately keeps the peer form, so exactly one requirement surface stays authoritative. See [the 0.2.0-rc.2 peer-gate section](docs/dsh-0.2.0-rc.2-compatibility.md#1-the-peer-gate-and-why-022-stops-loading) and [the 0.2.1-rc.2 gate section](docs/dsh-0.2.1-rc.2-compatibility.md#1-the-peer-gate-in-021-rc2-enginesdsh-joins-peer-arithmetic-is-unchanged) for the measured matrices.
 
 ## Configuration
+
+### Plugin Settings tab
+
+In DSH 0.4.0-rc.2, open **Plugins → Token Optimizer → Settings**. The form edits two fields:
+
+- **Early context compaction** (`compaction`, on by default): turning it off disables only this plugin's early compaction; tool-result compression, spill retrieval, and the dashboard remain active, and DSH's stock 90% fallback still applies.
+- **Trigger threshold** (`thresholdRatio`, default `0.625`, valid range `(0, 1]`): the occupancy ratio at which this plugin compacts early.
+
+**Save** writes through DSH's settings form into the profile's `cordis.patch.yml` and applies live, without reloading the plugin. Before writing, the page checks the new threshold against the effective `retainTail` retention ratio, including model policies that inherit the threshold, and blocks a threshold that is not above it so this class of config the engine would reject is not saved silently. The form confirms a successful write or reports a refused one. The profile config remains the single source of truth; the YAML examples below still work for manual overrides and for the remaining policy fields.
 
 This plugin's early compaction is controlled by one boolean, `compaction`, which defaults to on:
 
@@ -64,7 +74,7 @@ pnpm run check
 npm pack --dry-run
 ```
 
-The current test suite covers deterministic compression, persistent recovery, session lineage authorization, compaction defaults, the compaction switch, DSH projection behavior, and real tool-runtime integration.
+The 58-test suite covers deterministic compression, persistent recovery, session lineage authorization, compaction defaults, schema-mirrored policy fields, volatile settings and live engine reconciliation, settings-form validation (including retention-policy preflight), client slot registration, DSH projection behavior, and real tool-runtime integration.
 
 ## Compatibility
 
@@ -80,7 +90,10 @@ The current test suite covers deterministic compression, persistent recovery, se
 | `0.2.6` | `0.1.5-rc.1` … `0.2.x` | Superseded |
 | `0.2.7` | `0.1.5-rc.1` … `0.3.0-rc.x` | Superseded |
 | `0.2.8` | `0.1.5-rc.1` … `0.3.0-rc.x` | Superseded |
-| `0.2.9` | `0.1.5-rc.1` … `0.4.0-rc.x` | Current release |
+| `0.2.9` | `0.1.5-rc.1` … `0.4.0-rc.x` | Superseded |
+| `0.3.0` | `0.1.5-rc.1` … `0.4.0-rc.x` | Current release |
+
+`0.3.0` is a feature release on `0.4.0-rc.2`. The composer dock now shows only the three readings DSH does not already provide — **Token savings**, **Compression count**, and **Spill count** — and yields width to the native statistics instead of squeezing them into ellipses. Compaction settings move to the plugin's own **Settings** tab: `compaction` and `thresholdRatio` are volatile fields, saved through DSH's settings form, and reconciled into the child compaction engine without remounting the plugin. The page also reads `retainTail`/`retainRatio`/`retainTokens` and `modelPolicies` through hidden volatile fields so it can block a threshold conflicting with tail retention before saving. The rc.2 re-audit found no plugin-facing change: only `dsh-client-ui-conversation`'s client bundle and frame-clearance CSS differ from rc.1, with zero `.d.ts` changes. See [the 0.4.0-rc.2 compatibility audit](docs/dsh-0.4.0-rc.2-compatibility.md).
 
 `0.2.9` adapts to `0.4.0-rc.1`. `dsh-compaction-basic` added `retainTail`, `quoteRatio`, `quoteTokens`, `quoteBeforeSummary`, `includeFailedToolCalls`, `minSummaryTokens`, `maxSummaryOmissions`, `summaryToolResultLimits`, and `maxPressureFailures` to its policy vocabulary, and removed `compactionRetries`. The plugin's schema and engine forwarder now carry every field through the same two compile-time drift assertions, and the peer window widens to `<0.4.0`. Its default compaction follows the new quoted-recent-dialogue checkpoint instead of shipping the now-inert `retainRatio: 0.16` value; set `retainTail: true` to keep the newest messages as an original tail. `cordis` moves to 4.3.0 and `schemastery` to 3.21.0. See [the 0.4.0-rc.1 compatibility audit](docs/dsh-0.4.0-rc.1-compatibility.md).
 

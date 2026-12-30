@@ -1,4 +1,4 @@
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Fiber, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {
   BasicCompactionConfig,
@@ -14,6 +14,8 @@ import '@deepseek-ai/dsh-tools'
 // The PTC registry owns the dispatch-log contract (0.3.0 renamed the executor
 // plugins to tool registries); import its types without a runtime dependency.
 import type {} from '@deepseek-ai/dsh-tool-registry-ptc'
+import type {} from '@deepseek-ai/cordis-plugin-loader'
+import type {} from '@deepseek-ai/dsh-settings'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
 import { defineTool, RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
@@ -35,6 +37,7 @@ import type {
   TokenOptimizerArchiveService,
 } from './governance.js'
 import { tokenOptimizerProjectionDefinition } from './projection-host.js'
+import { DEFAULT_THRESHOLD_RATIO } from './settings.js'
 
 export const name = 'dsh-token-optimizer'
 
@@ -67,11 +70,53 @@ export interface TokenOptimizerConfig extends BasicCompactionConfig {
    * mounts the root `ctx.compaction` engine, so no 62.5% pressure or overflow
    * listener exists, while the tool-result policy, retrieval tool, session
    * projection, and dashboard stay active; omitted means enabled. Turning it
-   * off reverts the isolated presets to the stock 80% engine DSH ships, so it
+   * off reverts the isolated presets to the stock 90% engine DSH ships, so it
    * disables this plugin's early compaction rather than all compaction.
+   *
+   * The settings page exposes this field and `thresholdRatio`.
    */
   compaction?: boolean
 }
+
+/**
+ * What the loader hands to `apply`: the same row config with the compaction
+ * switch, threshold, retention controls, and model policies replaced by live
+ * references. Plain `TokenOptimizerConfig` stays accepted too so direct callers
+ * and tests can exercise the policy without a loader.
+ */
+export type TokenOptimizerRuntimeConfig =
+  Omit<TokenOptimizerConfig,
+    | 'compaction'
+    | 'thresholdRatio'
+    | 'retainTail'
+    | 'retainRatio'
+    | 'retainTokens'
+    | 'modelPolicies'> & {
+    readonly compaction?: Volatile<boolean | undefined>
+    readonly thresholdRatio?: Volatile<number | undefined>
+    readonly retainTail?: Volatile<boolean | undefined>
+    readonly retainRatio?: Volatile<number | undefined>
+    readonly retainTokens?: Volatile<number | undefined>
+    readonly modelPolicies?: Volatile<readonly ModelCompactPolicyConfig[] | undefined>
+  }
+
+type EffectiveTokenOptimizerConfig =
+  Omit<TokenOptimizerConfig,
+    | 'compaction'
+    | 'thresholdRatio'
+    | 'retainTail'
+    | 'retainRatio'
+    | 'retainTokens'
+    | 'modelPolicies'> & {
+    readonly compaction?: boolean | Volatile<boolean | undefined>
+    readonly thresholdRatio?: number | Volatile<number | undefined>
+    readonly retainTail?: boolean | Volatile<boolean | undefined>
+    readonly retainRatio?: number | Volatile<number | undefined>
+    readonly retainTokens?: number | Volatile<number | undefined>
+    readonly modelPolicies?:
+      | readonly ModelCompactPolicyConfig[]
+      | Volatile<readonly ModelCompactPolicyConfig[] | undefined>
+  }
 
 export interface ResolvedTokenOptimizerConfig {
   readonly smallResultChars: number
@@ -83,7 +128,6 @@ export interface ResolvedTokenOptimizerConfig {
   readonly governance: boolean
 }
 
-const DEFAULT_THRESHOLD_RATIO = 0.625
 const DEFAULT_SMALL_RESULT_CHARS = 1200
 const DEFAULT_LARGE_RESULT_CHARS = 12000
 const DEFAULT_MEDIUM_HEAD_CHARS = 4096
@@ -159,10 +203,25 @@ const modelPolicyFieldsMirrorUpstream: NoFieldDrift<
   typeof modelPolicyFields
 > = true
 
-/** Loader-facing schema. BasicCompactionEngine performs its cross-field checks. */
-export const Config: z<TokenOptimizerConfig> = z.object({
+/**
+ * Top-level policy fields differ from the model-policy copy where the plugin
+ * settings page needs live references. The page edits threshold and the
+ * compaction switch, and reads retention settings and model policies to reject
+ * a threshold that conflicts with them before saving. The upstream field-set
+ * guard above still runs against the plain mirror.
+ */
+const rootCompactionPolicyFields = {
   ...compactionPolicyFields,
-  modelPolicies: z.array(modelPolicySchema),
+  retainTail: compactionPolicyFields.retainTail.volatile().hidden(),
+  retainRatio: compactionPolicyFields.retainRatio.volatile().hidden(),
+  retainTokens: compactionPolicyFields.retainTokens.volatile().hidden(),
+  thresholdRatio: compactionPolicyFields.thresholdRatio.volatile(),
+}
+
+/** Loader-facing schema. BasicCompactionEngine performs its cross-field checks. */
+export const Config: z<TokenOptimizerConfig, TokenOptimizerRuntimeConfig> = z.object({
+  ...rootCompactionPolicyFields,
+  modelPolicies: z.array(modelPolicySchema).volatile().hidden(),
   auto: z.boolean(),
   smallResultChars: z.number().step(1).min(1).default(DEFAULT_SMALL_RESULT_CHARS),
   largeResultChars: z.number().step(1).min(1).default(DEFAULT_LARGE_RESULT_CHARS),
@@ -170,7 +229,7 @@ export const Config: z<TokenOptimizerConfig> = z.object({
   mediumTailChars: z.number().step(1).min(0).default(DEFAULT_MEDIUM_TAIL_CHARS),
   previewChars: z.number().step(1).min(0).default(DEFAULT_PREVIEW_CHARS),
   archiveRoot: z.string(),
-  compaction: z.boolean(),
+  compaction: z.boolean().volatile(),
   governance: z.boolean().default(true),
 })
 
@@ -184,7 +243,16 @@ function assertSafeInteger(name: string, value: number, minimum: number): void {
   }
 }
 
-export function resolveConfig(config: TokenOptimizerConfig = {}): ResolvedTokenOptimizerConfig {
+/** Read a plain config value or the current snapshot of a loader-supplied volatile reference. */
+function configValue<T>(value: T | Volatile<T | undefined> | undefined): T | undefined {
+  if (value === undefined) return undefined
+  if (typeof value === 'object' && value !== null && typeof (value as { get?: unknown }).get === 'function') {
+    return (value as Volatile<T | undefined>).get() as T | undefined
+  }
+  return value as T
+}
+
+export function resolveConfig(config: EffectiveTokenOptimizerConfig = {}): ResolvedTokenOptimizerConfig {
   const resolved = {
     smallResultChars: config.smallResultChars ?? DEFAULT_SMALL_RESULT_CHARS,
     largeResultChars: config.largeResultChars ?? DEFAULT_LARGE_RESULT_CHARS,
@@ -209,11 +277,15 @@ export function resolveConfig(config: TokenOptimizerConfig = {}): ResolvedTokenO
   return resolved
 }
 
-function compactionConfigOf(config: TokenOptimizerConfig): BasicCompactionConfig {
+function compactionConfigOf(config: EffectiveTokenOptimizerConfig): BasicCompactionConfig {
+  const retainTail = configValue(config.retainTail)
+  const retainRatio = configValue(config.retainRatio)
+  const retainTokens = configValue(config.retainTokens)
+  const modelPolicies = configValue(config.modelPolicies)
   return {
-    thresholdRatio: config.thresholdRatio ?? DEFAULT_THRESHOLD_RATIO,
-    ...(config.retainRatio === undefined ? {} : { retainRatio: config.retainRatio }),
-    ...(config.retainTokens === undefined ? {} : { retainTokens: config.retainTokens }),
+    thresholdRatio: configValue(config.thresholdRatio) ?? DEFAULT_THRESHOLD_RATIO,
+    ...(retainRatio === undefined ? {} : { retainRatio }),
+    ...(retainTokens === undefined ? {} : { retainTokens }),
     ...(config.summarizationProvider === undefined
       ? {}
       : { summarizationProvider: config.summarizationProvider }),
@@ -221,7 +293,7 @@ function compactionConfigOf(config: TokenOptimizerConfig): BasicCompactionConfig
       ? {}
       : { summarizationModel: config.summarizationModel }),
     ...(config.maxTokens === undefined ? {} : { maxTokens: config.maxTokens }),
-    ...(config.retainTail === undefined ? {} : { retainTail: config.retainTail }),
+    ...(retainTail === undefined ? {} : { retainTail }),
     ...(config.quoteRatio === undefined ? {} : { quoteRatio: config.quoteRatio }),
     ...(config.quoteTokens === undefined ? {} : { quoteTokens: config.quoteTokens }),
     ...(config.quoteBeforeSummary === undefined
@@ -244,8 +316,52 @@ function compactionConfigOf(config: TokenOptimizerConfig): BasicCompactionConfig
       ? {}
       : { maxOverflowRetries: config.maxOverflowRetries }),
     ...(config.headroomTokens === undefined ? {} : { headroomTokens: config.headroomTokens }),
-    ...(config.modelPolicies === undefined ? {} : { modelPolicies: config.modelPolicies }),
+    ...(modelPolicies === undefined ? {} : { modelPolicies: [...modelPolicies] }),
     ...(config.auto === undefined ? {} : { auto: config.auto }),
+  }
+}
+
+interface CompactionRuntime {
+  /** Reconcile the child engine with the current volatile config values. */
+  sync(): Promise<void>
+}
+
+/**
+ * Own the child compaction engine across live settings edits. The upstream
+ * engine resolves its config at construction, so a threshold change restarts
+ * that child through its fiber; switching compaction off removes the root
+ * provider without touching the result policy, archive, or retrieval tool.
+ */
+function createCompactionRuntime(ctx: Context, config: EffectiveTokenOptimizerConfig): CompactionRuntime {
+  let engine: Fiber | undefined
+  let tail: Promise<void> = Promise.resolve()
+
+  const reconcile = async (): Promise<void> => {
+    if (configValue(config.compaction) === false) {
+      if (engine !== undefined) {
+        const current = engine
+        engine = undefined
+        await current.dispose()
+      }
+      return
+    }
+
+    const nextConfig = compactionConfigOf(config)
+    if (engine === undefined) {
+      const created = ctx.plugin(TokenOptimizerCompactionEngine, nextConfig)
+      await created
+      engine = created
+    } else {
+      await engine.update(nextConfig)
+    }
+  }
+
+  return {
+    sync() {
+      const run = tail.then(reconcile, reconcile)
+      tail = run.then(() => undefined, () => undefined)
+      return run
+    },
   }
 }
 
@@ -443,14 +559,30 @@ async function reviewGoverned(
   }
 }
 
-export async function apply(ctx: Context, config: TokenOptimizerConfig = {}): Promise<void> {
+export async function apply(ctx: Context, config: EffectiveTokenOptimizerConfig = {}): Promise<void> {
   const resolved = resolveConfig(config)
   const archive = new SpillArchive(resolved.archiveRoot)
 
-  if (config.compaction !== false) {
-    const engine = ctx.plugin(TokenOptimizerCompactionEngine, compactionConfigOf(config))
-    await engine
-  }
+  const compaction = createCompactionRuntime(ctx, config)
+  await compaction.sync()
+  // This plugin ships its own settings page. Tell the Host not to synthesize
+  // an automatic schema-only page for the same volatile fields if a future
+  // client starts consuming `autoGenerate`; the Settings service stays optional.
+  ctx.inject(['settings'], (settingsCtx) => {
+    settingsCtx.effect(() => settingsCtx.settings.configure({ auto: false }, ctx.fiber))
+  })
+  // Volatile-only edits arrive here after the loader has committed the fresh
+  // snapshots. Every compaction control the schema exposes shares one
+  // reconciliation path, so switching compaction off, changing the threshold,
+  // and editing the retention fields the page validates against never touch a
+  // half-updated pair.
+  ctx.on('loader/volatile-update', async () => {
+    try {
+      await compaction.sync()
+    } catch (error) {
+      ctx.logger.warn(`dsh-token-optimizer: could not apply compaction settings: ${String(error)}`)
+    }
+  })
 
   // PROTOCOL §1.1: the archive is a passive, content-addressed capability for
   // the governance layer (and any layer that can compute sha256(content)). The

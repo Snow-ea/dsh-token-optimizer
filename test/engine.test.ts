@@ -4,7 +4,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
 import TokenOptimizerCompactionEngine from '../src/engine.js'
 import { mountCoreServices } from './runtime.js'
-import { apply } from '../src/index.js'
+import { Config, apply } from '../src/index.js'
 
 test('engine entry defaults compaction pressure to 62.5 percent', async () => {
   const root = new Context()
@@ -79,6 +79,23 @@ const BUNDLE_CONFIG = {
   mediumTailChars: 1024,
 } as const
 
+/** A test-only volatile reference with a setter, mirroring the loader's live config. */
+function holding<T>(initial: T): { get(): T; set(value: T): void } {
+  let value = initial
+  return {
+    get: () => value,
+    set: (next: T) => { value = next },
+  }
+}
+
+async function waitFor(predicate: () => boolean, message: string): Promise<void> {
+  const deadline = Date.now() + 1000
+  while (!predicate()) {
+    if (Date.now() > deadline) assert.fail(message)
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
 async function bootOptimizer(config: Parameters<typeof apply>[1]): Promise<{
   root: Context
   dispose: () => Promise<void>
@@ -139,6 +156,91 @@ test('a switch-only override resolves the same engine as the shipped bundle conf
   } finally {
     await full.dispose()
     await minimal.dispose()
+  }
+})
+
+test('the loader schema exposes threshold, switch, retention, and model policies as volatile settings', () => {
+  const parsed = Config({
+    ...BUNDLE_CONFIG,
+    retainTail: true,
+    retainRatio: 0.25,
+    modelPolicies: [{ provider: 'policy-provider', model: 'policy-model', thresholdRatio: 0.4 }],
+  })
+  assert.equal(parsed.compaction?.get(), true)
+  assert.equal(parsed.thresholdRatio?.get(), 0.625)
+  assert.equal(parsed.retainTail?.get(), true)
+  assert.equal(parsed.retainRatio?.get(), 0.25)
+  assert.equal(parsed.modelPolicies?.get()?.[0]?.provider, 'policy-provider')
+})
+
+test('live volatile updates switch the root compaction engine off and on without remounting', async () => {
+  const compaction = holding(true)
+  const threshold = holding(0.625)
+  const boot = await bootOptimizer({ compaction, thresholdRatio: threshold, auto: false })
+  try {
+    assert.equal(boot.root.compaction?.constructor.name, 'TokenOptimizerCompactionEngine')
+    const tool = boot.root.tools.get('retrieve_spill')
+
+    compaction.set(false)
+    boot.root.emit('loader/volatile-update', [['compaction']])
+    await waitFor(() => boot.root.compaction === undefined, 'engine should unload when the setting turns off')
+    assert.equal(boot.root.tools.get('retrieve_spill'), tool)
+
+    compaction.set(true)
+    boot.root.emit('loader/volatile-update', [['compaction']])
+    await waitFor(
+      () => boot.root.compaction?.constructor.name === 'TokenOptimizerCompactionEngine',
+      'engine should return when the setting turns on',
+    )
+    assert.equal((boot.root.compaction as TokenOptimizerCompactionEngine).config.thresholdRatio, 0.625)
+  } finally {
+    await boot.dispose()
+  }
+})
+
+test('a live threshold update restarts the child engine with the accepted value', async () => {
+  const threshold = holding(0.625)
+  const boot = await bootOptimizer({ compaction: true, thresholdRatio: threshold, auto: false })
+  try {
+    const tool = boot.root.tools.get('retrieve_spill')
+    threshold.set(0.5)
+    boot.root.emit('loader/volatile-update', [['thresholdRatio']])
+    await waitFor(
+      () => (boot.root.compaction as TokenOptimizerCompactionEngine | undefined)?.config.thresholdRatio === 0.5,
+      'engine should be recreated with the new threshold',
+    )
+    assert.equal(boot.root.tools.get('retrieve_spill'), tool)
+  } finally {
+    await boot.dispose()
+  }
+})
+
+test('live retention and model-policy updates reach the engine without remounting', async () => {
+  const threshold = holding(0.625)
+  const retainTail = holding(false)
+  const retainRatio = holding(0.16)
+  const modelPolicies = holding<readonly { provider: string; model: string; thresholdRatio: number }[]>([])
+  const boot = await bootOptimizer({
+    compaction: true,
+    thresholdRatio: threshold,
+    retainTail,
+    retainRatio,
+    modelPolicies,
+    auto: false,
+  })
+  try {
+    retainTail.set(true)
+    retainRatio.set(0.3)
+    modelPolicies.set([{ provider: 'policy-provider', model: 'policy-model', thresholdRatio: 0.5 }])
+    boot.root.emit('loader/volatile-update', [['retainTail'], ['retainRatio'], ['modelPolicies']])
+    await waitFor(() => {
+      const engine = boot.root.compaction as TokenOptimizerCompactionEngine | undefined
+      return engine?.config.retainTail === true
+        && engine.config.retainRatio === 0.3
+        && engine.config.modelPolicies[0]?.thresholdRatio === 0.5
+    }, 'engine should be recreated with the new retention policy')
+  } finally {
+    await boot.dispose()
   }
 })
 

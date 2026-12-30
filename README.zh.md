@@ -1,17 +1,18 @@
 # dsh-token-optimizer
 
-面向 DeepSeek Harness `0.4.0-rc.1` 的 Cordis 插件包，组合三类能力：
+面向 DeepSeek Harness `0.4.0-rc.2` 的 Cordis 插件包，组合以下能力：
 
 - `tools/post-execute` 上的确定性纯文本结果压缩，以及不改变 PTC 程序值的 `tools/ptc-dispatch-log` 持久日志压缩。
 - 基于官方 `BasicCompactionEngine` 的低阈值、缓存复用 compaction adapter，直接继承新版本的强类型 Session 与图片压力计量。
-- 可持久检索的 spill archive 与适配拆分后 Client UI contract 的会话 token/caching dashboard。
+- 可持久检索的 spill archive 与只显示插件特有指标的紧凑 composer 状态栏。
+- 插件页「设置」中的提前压缩开关与阈值，通过 DSH 设置表单保存并实时生效。
 
 源码位于 `src/`，构建产物位于 `lib/`。包包含三个组合文件：
 
 | 文件 | 用途 |
 | --- | --- |
 | `cordis.yml` | host 拥有 `ctx.compaction` 时使用的独立 root composition 示例。 |
-| `cordis.patch.yml` | Web profile bundle patch：root 结果策略、62.5% 跨 preset 自动 compaction、retrieve、projection 与 Client dashboard。 |
+| `cordis.patch.yml` | Web profile bundle patch：root 结果策略、62.5% 跨 preset 自动 compaction、retrieve、projection、Client 状态栏与插件设置页。 |
 | `preset-cordis.yml` | 可选的用户 preset 片段，用于替换某个 isolate compaction provider。 |
 
 ## 安全网
@@ -114,7 +115,18 @@ Retrieve the complete original with retrieve_spill(...).
 
 `dsh-token-optimizer/engine` 在同一个 Cordis realm 中必须是唯一的 `ctx.compaction` provider。安装 bundle 后，root engine 会跨 agent 监听 pressure/overflow 生命周期；Standard、PTC、创造模式中的隔离 stock engine 只作为 90% 的兜底，root engine 已在 62.5% 先完成压缩，因此不会重复压缩。若在同一个 preset realm 内手工替换 provider，仍不能与 stock `dsh-compaction-basic` 或提供同一服务的 dsh-headroom backend 并列加载。
 
+## 插件设置页
+
+DSH 0.4 起，**插件 → Token 优化器 → 设置** 会显示本插件的表单（没有该页面或设置服务的旧版 DSH 会自动隐藏此页）：
+
+- **上下文提前压缩**（`compaction`，默认开启）：关闭只停用本插件的提前压缩；工具结果压缩、Spill、`retrieve_spill` 与状态栏仍照常工作，DSH 自带的 90% 兜底压缩仍会生效。
+- **触发阈值**（`thresholdRatio`，默认 `0.625`，有效范围 `(0, 1]`）：上下文占用达到该比例时提前压缩。
+
+点击「保存」后，DSH 的设置表单会把这两个用户字段写入当前 profile 的 `cordis.patch.yml`，并立即更新子 compaction 引擎，无需重载插件。保存前，设置页会读取高级配置中生效的 `retainTail` 保留比例（包括继承该阈值的模型策略）；若新阈值不高于保留比例，表单会直接拦截并说明原因，避免写入会被引擎拒绝的配置。保存成功或失败也会在表单内给出提示。profile 配置仍是唯一真源；下面的 YAML 写法依然有效，其余高级策略字段（`retainTail`、`quoteRatio`、`auto` 等）继续在 profile 配置中调整。
+
 ## 开关：是否启用 62.5% 提前压缩
+
+日常使用请直接使用上节的插件设置页；下面的 YAML 方式适合旧版 DSH、非 Web profile，或需要一次写入多个高级字段的场景。
 
 root engine 是插件自带的提前压缩能力，由 `compaction` 这一个布尔值控制，默认开启：
 
@@ -125,7 +137,7 @@ root engine 是插件自带的提前压缩能力，由 `compaction` 这一个布
     compaction: false
 ```
 
-关闭后 root 不再挂载 `ctx.compaction`，也不再注册任何 pressure/overflow listener；工具结果压缩、`retrieve_spill`、session projection 与 Dashboard 全部保留。三点需要注意：
+关闭后 root 不再挂载 `ctx.compaction`，也不再注册任何 pressure/overflow listener；工具结果压缩、`retrieve_spill`、session projection 与状态栏统计全部保留。三点需要注意：
 
 1. **它关掉的是本插件的提前压缩，不是 DSH 的全部压缩。** Standard、PTC、创造模式随附的隔离 stock engine 仍以 90% 兜底，因此关闭后回到的是"未安装本插件时的 DSH 默认"；极简模式没有 compaction group，关闭后才是真正没有压缩。
 2. **配置是整体替换而非深合并。** 在 patch 里写出 `config` 会丢掉未写出的字段（`thresholdRatio`、`auto`、四个字符预算、`archiveRoot`）。当前这些字段的内部兜底值与 bundle 完全一致，所以只写 `compaction` 一项是安全的，并有回归测试锁定该等价性；若要同时指定其它项，请一并写全。
@@ -143,22 +155,18 @@ DSH 0.4.0-rc.1 把默认的 compaction 形式改成了检查点：用 `quoteRati
 
 ## Dashboard
 
-Host 注册 `tokenOptimizer` session projection，统计：
+Host 注册 `tokenOptimizer` session projection，累计：
 
 - 结果压缩数、spill 数、实际节省字符和固定密度估算 token。
 - compaction 次数和 shadowed token 数。
-- 官方 `tokenUsage` 中的会话累计 cache read / write / uncached input 数据。
-- 官方 `contextPressure.projectedTokens` 中的预计下一次请求上下文占用。
 
-Client 在 `conversation.composer.dock` 分开显示两个不同口径：
+DSH 原生已经显示轮数/步数/速度、token 总量与缓存命中、右下角的上下文占用圆环（点击可看拆分）。因此 Client 只在 `conversation.composer.dock` 增加本插件特有的三项：
 
-```text
-current context = contextPressure.projectedTokens
-cache hit rate = cacheReadTokens /
-  (uncachedInputTokens + cacheReadTokens + cacheWriteTokens)
-```
+- `Token 节省`：工具结果压缩与上下文压缩节省的合计估算，tooltip 分列各自数值。
+- `压缩`：经过有损压缩的工具结果次数，包含 Spill。
+- `Spill`：大结果归档次数，为 0 时隐藏。
 
-`上下文`会随 surface 变化，并在 compaction 提交后立即按 shadowed token 差值重算；`缓存命中（累计）`是整个会话历史请求的供应商用量比例，不会因 compaction 回滚。投影尚未到达页面时，面板显示“等待会话投影”，不会用局部聊天窗口伪装全会话统计。重启或新建会话后的短暂等待正常；一旦已有新的会话事件仍持续显示该后缀，则说明 Host projection 未正常注册。该统计用于可观测性，不用于计费或访问控制。
+状态栏容器不再申请整行宽度，只使用原生统计之后的剩余空间并右对齐，避免挤压原生读数造成省略号。Host projection 中的 `compactionCount`、`compactedTokens` 等字段保持兼容，供 projection 消费者使用；`Token 节省` 仍包含 compaction 节省。投影尚未到达页面时显示“等待会话投影”。该统计用于可观测性，不用于计费或访问控制。
 
 ## 长任务基准（2026-08-30）
 
@@ -235,7 +243,10 @@ node benchmarks/summarize-session.mjs <session.jsonl.zstd> "BENCHMARK_DONE: HYDR
 | `0.2.6` | `0.1.5-rc.1` … `0.2.x` | 已被取代 |
 | `0.2.7` | `0.1.5-rc.1` … `0.3.0-rc.x` | 已被取代 |
 | `0.2.8` | `0.1.5-rc.1` … `0.3.0-rc.x` | 已被取代 |
-| `0.2.9` | `0.1.5-rc.1` … `0.4.0-rc.x` | 当前正式插件版本 |
+| `0.2.9` | `0.1.5-rc.1` … `0.4.0-rc.x` | 已被取代 |
+| `0.3.0` | `0.1.5-rc.1` … `0.4.0-rc.x` | 当前正式插件版本 |
+
+`0.3.0` 是基于 `0.4.0-rc.2` 的功能版本。composer 状态栏只保留 DSH 原生统计没有的三项：`Token 节省`、`压缩` 与 `Spill`，并改为只占原生读数之后的剩余空间，不再把宿主读数挤成省略号。插件页「设置」新增提前压缩开关与触发阈值；`compaction` 与 `thresholdRatio` 声明为 volatile 字段，设置页另外以隐藏 volatile 字段读取 `retainTail`/`retainRatio`/`retainTokens` 与 `modelPolicies`，在保存前拦截与保留尾部冲突的阈值。设置表单保存到 profile 配置后，子 compaction 引擎热更新，无需重挂整个插件。rc.2 复核未发现插件接口面变化：20 个相关 npm 包中仅 `dsh-client-ui-conversation` 的客户端 bundle 与 frame-clearance CSS 改变，0 个 `.d.ts` 变化；开发依赖对齐到 rc.2，并补齐了设置页依赖的 loader/settings 类型开发依赖。58 项测试全部通过。完整审计见 [`docs/dsh-0.4.0-rc.2-compatibility.md`](docs/dsh-0.4.0-rc.2-compatibility.md)。
 
 `0.2.9` 适配 `0.4.0-rc.1`。`dsh-compaction-basic` 的策略词汇新增了 `retainTail`、`quoteRatio`、`quoteTokens`、`quoteBeforeSummary`、`includeFailedToolCalls`、`minSummaryTokens`、`maxSummaryOmissions`、`summaryToolResultLimits`、`maxPressureFailures`，并移除了 `compactionRetries`。插件的 schema 与 engine forwarder 通过原有的两条编译期漂移断言覆盖了全部字段，peer 窗口放宽到 `<0.4.0`。默认 compaction 跟随 0.4.0 的“检查点引用近期对话”形式，不再自带已失效的 `retainRatio: 0.16`；要保留原始消息尾部，请设 `retainTail: true`。`cordis` 升到 4.3.0，`schemastery` 升到 3.21.0。完整审计见 [`docs/dsh-0.4.0-rc.1-compatibility.md`](docs/dsh-0.4.0-rc.1-compatibility.md)。
 
@@ -261,7 +272,7 @@ node benchmarks/summarize-session.mjs <session.jsonl.zstd> "BENCHMARK_DONE: HYDR
 
 ## 构建
 
-`pnpm-lock.yaml` 将本工作区开发图锁定到 `0.4.0-rc.1`，并将 Cordis 锁定到 `4.3.0`，使类型检查针对当前 DSH RC 运行时协议。
+`pnpm-lock.yaml` 将本工作区开发图锁定到 `0.4.0-rc.2`，并将 Cordis 锁定到 `4.3.0`，使类型检查针对当前 DSH RC 运行时协议。
 
 ```powershell
 # 在仓库根目录执行
@@ -286,15 +297,15 @@ Get-Content .\lib\client.js -TotalCount 2
 
 ## 公开安装
 
-使用 DSH `0.4.0-rc.1` 的用户可把 `0.2.9` root bundle 安装到 Web profile：
+使用 DSH `0.4.0-rc.2` 的用户可把 `0.3.0` root bundle 安装到 Web profile：
 
 ```powershell
-dsh plugin --profile web add dsh-token-optimizer@0.2.9
+dsh plugin --profile web add dsh-token-optimizer@0.3.0
 ```
 
 `dsh plugin` 会在目标 profile 目录中转发给 pnpm，并识别包内的 `dsh.bundle.patch`，将 bundle 加入该 profile 的有序层列表。安装后需重启已有的 `dsh web` 进程。
 
-这一步启用可恢复工具结果压缩、`retrieve_spill`、projection、Web dashboard，以及跨四个 shipped agent mode 生效的 62.5% 自动 compaction engine。无需复制或新建 preset，也不要修改 DSH 随附的 preset。
+这一步启用可恢复工具结果压缩、`retrieve_spill`、projection、精简后的 composer 状态栏、插件页设置表单，以及跨四个 shipped agent mode 生效的 62.5% 自动 compaction engine。无需复制或新建 preset，也不要修改 DSH 随附的 preset。
 
 从公开 Git 仓库也可安装，例如：
 
@@ -334,7 +345,7 @@ auto: true
 archiveRoot: !!js dshHomePath('token-optimizer-spill')
 ```
 
-需要关闭这项提前压缩、或改用其它阈值，见下文《开关：是否启用 62.5% 提前压缩》。
+需要关闭这项提前压缩、或改用其它阈值，可在插件页「设置」中调整，或见下文《开关：是否启用 62.5% 提前压缩》的 YAML 写法。
 
 root engine 的 pressure/overflow listener 会接收四个内置模式的 agent 事件。Standard、PTC、创造模式仍保留各自 isolated stock engine，但 root engine 先在 62.5% 完成压缩，stock engine 只会在 root engine 没有完成时作为 90% 兜底；极简模式没有 compaction group，直接使用 root engine。因此下载后不需要创建任何新 preset。
 
@@ -348,7 +359,7 @@ root engine 的 pressure/overflow listener 会接收四个内置模式的 agent 
 dsh web
 ```
 
-刷新 `http://127.0.0.1:3080`，新建一个选择任意内置模式的 session，即可直接体验全量 token 优化能力。插件不会自动修改已有用户 preset；从旧 DSH 版本复制的 `Token Optimizer` preset 切换到 `0.4.0-rc.1` 后应先按兼容性文档重新验证。Client HMR 只有 DSH checkout 中的 `pnpm run dev:web` 同时重建 browser bundle 时可用，普通本地包变更仍需要 build、pack、安装和重启。
+刷新 `http://127.0.0.1:3080`，新建一个选择任意内置模式的 session，即可直接体验全量 token 优化能力。插件不会自动修改已有用户 preset；从旧 DSH 版本复制的 `Token Optimizer` preset 切换到 `0.4.0-rc.2` 后应先按兼容性文档重新验证。Client HMR 只有 DSH checkout 中的 `pnpm run dev:web` 同时重建 browser bundle 时可用，普通本地包变更仍需要 build、pack、安装和重启。
 
 ## 测试
 
@@ -356,7 +367,7 @@ dsh web
 pnpm run check
 ```
 
-当前 41 项测试覆盖：
+当前 52 项测试覆盖：
 
 - 小结果 Unicode 边界、ANSI/空白/重复行确定性压缩。
 - medium `4096/1024` 头尾保留。
@@ -364,7 +375,9 @@ pnpm run check
 - 新 archive 实例（模拟重启）后的完整恢复、fork lineage 恢复与无关系 session 拒绝。
 - 并发同一 SPILL_ID 的原子提交，以及损坏 artifact 的哈希拒绝。
 - engine 的默认 62.5% 阈值与 provider 冲突时的原子失败。
-- DSH `0.4.0-rc.1` 的 `SessionProjectionRegistry`、`snapshotEvents()` 与 state/wire projection fold。
+- volatile `Config` 输出、compaction 开关、阈值、保留字段与模型策略的热更新，以及客户端设置页/状态栏的 slot 注册。
+- 设置草稿与阈值校验（空值、越界、恢复默认、仅写改动字段），以及与 `retainTail`/`retainRatio` 和模型策略冲突的保存前预检。
+- DSH `0.4.0-rc.2` 的 `SessionProjectionRegistry`、`snapshotEvents()` 与 state/wire projection fold。
 - 真实 `ToolRuntime.execute()` 的正常 accepted result、`retrieve_spill`、持久 archive 读取、downstream value replacement，以及失败结果绝不 spill。
 - scope-routed root pressure listener 与 `tools/ptc-dispatch-log` 的可恢复日志压缩。
 
@@ -374,8 +387,8 @@ pnpm run check
 2. 中等结果保留头尾，显示 `[line repeated xN]` 与 `SPILL_ID`。
 3. 大结果显示首尾 preview、明确的“trimmed, not lost”提示和 `retrieve_spill` 指引。
 4. 对同一 ID 重复调用 `retrieve_spill` 直到 `hasMore: false`，确认原文完全恢复。
-5. 用任一内置模式新建 session；pressure 超过 `62.5%` 时检查 compaction 计数，并执行 `/compact`。
-6. 观察后续请求是否继续复用原 system/tools schema 前缀和 dashboard cache hit rate。
+5. 用任一内置模式新建 session；打开「插件 → Token 优化器 → 设置」，切换提前压缩或修改阈值并保存，确认出现“已保存”提示、立即生效且无需重载插件；再执行 `/compact`。临时在 profile YAML 中加入 `retainTail: true` 与 `retainRatio: 0.5`，把阈值改为 `0.4` 时应被表单拦截并说明原因；测试后移除该 YAML。
+6. 观察后续请求是否继续复用原 system/tools schema 前缀，以及原生统计的缓存命中与上下文占用是否正常显示；状态栏只应新增 Token 节省、压缩、Spill 三项。
 
 ## 与其他插件共存
 
